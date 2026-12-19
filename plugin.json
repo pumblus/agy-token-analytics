@@ -1,0 +1,28 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "agy-token-analytics",
+  "displayName": "Token Analytics",
+  "version": "0.1.0",
+  "description": "Ultra-fast local offline Token Analytics, prompt cache telemetry, and API cost estimation for Antigravity App and CLI.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "pumblus",
+    "url": "https://github.com/pumblus"
+  },
+  "homepage": "https://github.com/pumblus/agy-token-analytics",
+  "repository": "https://github.com/pumblus/agy-token-analytics",
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "token-analytics",
+    "mcp-app",
+    "usage",
+    "telemetry",
+    "cli"
+  ],
+  "suggestedPrompts": [
+    "Open the Token Analytics dashboard for the last 30 days",
+    "Summarize my token usage and estimated API cost by model and project",
+    "Audit my sessions with low prompt cache hit rate (<80%)"
+  ]
+}

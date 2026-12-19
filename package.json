@@ -1,0 +1,44 @@
+{
+  "name": "agy-token-analytics",
+  "version": "0.1.0",
+  "description": "Ultra-fast local offline Token Analytics, prompt cache telemetry, and API cost estimation for Antigravity App and CLI.",
+  "type": "module",
+  "license": "MIT",
+  "author": "pumblus",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pumblus/agy-token-analytics.git"
+  },
+  "homepage": "https://github.com/pumblus/agy-token-analytics",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "bin": {
+    "agy-token-analytics": "./bin/cli.mjs"
+  },
+  "files": [
+    "assets/",
+    "bin/",
+    "dist/",
+    "skills/",
+    "mcp_config.json",
+    "plugin.json",
+    "LICENSE",
+    "README.md",
+    "README.zh-CN.md"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:check": "node scripts/build.mjs --check",
+    "check": "node scripts/check.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:unit": "node --test tests/engine.test.mjs tests/mcp-server.test.mjs tests/cli.test.mjs",
+    "validate": "agy plugin validate . --strict --json"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "^2.0.4",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "esbuild": "^0.28.2",
+    "playwright": "^1.62.1"
+  }
+}
