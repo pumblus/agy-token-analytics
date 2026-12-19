@@ -6,6 +6,7 @@
 
 import { App, applyDocumentTheme, applyHostStyleVariables } from '@modelcontextprotocol/ext-apps';
 import { formatCompactTokens, formatUsd } from '../shared/format.mjs';
+import { ENGINE_VERSION } from '../shared/pricing.mjs';
 import { decodeWirePayload } from '../shared/wire.mjs';
 import {
   VALID_RANGES,
@@ -17,9 +18,16 @@ import {
   syncPricingEntries,
   uiState
 } from './state.js';
-import { buildTooltipHtml, renderAll, renderDrawer, renderExplorer, showToast } from './render.js';
+import {
+  buildTooltipHtml,
+  renderAll,
+  renderDrawer,
+  renderExplorer,
+  renderUpdateButton,
+  showToast
+} from './render.js';
 
-const APP_INFO = { name: 'agy-token-analytics', version: '0.1.0' };
+const APP_INFO = { name: 'agy-token-analytics', version: ENGINE_VERSION };
 const isStandaloneBrowser = (() => {
   try {
     return window.parent === window;
@@ -31,6 +39,7 @@ dataState.mode = isStandaloneBrowser ? 'standalone' : 'mcp';
 
 let app = null;
 let initialFetchStarted = false;
+let autoUpdateScheduled = false;
 let lastFetchedChannel = '';
 let searchTimer = null;
 
@@ -199,7 +208,142 @@ async function fetchData(force = false) {
   } finally {
     dataState.loading = false;
     renderAll();
+    scheduleAutoUpdateCheck();
   }
+}
+
+async function callUpdateApi(payload) {
+  const action = String(payload?.action || 'status');
+  if (isStandaloneBrowser) {
+    if (action === 'status' || action === 'check') {
+      const qs = new URLSearchParams({ action });
+      if (payload?.force) qs.set('force', '1');
+      if (payload?.auto) qs.set('auto', '1');
+      const res = await fetch(`/api/update?${qs.toString()}`, { cache: 'no-store' });
+      return res.json();
+    }
+    const res = await fetch('/api/update', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    return res.json();
+  }
+  if (!app || !dataState.connected) return null;
+  const res = await app.callServerTool({
+    name: 'manage_update',
+    arguments: payload
+  });
+  if (res?.structuredContent && typeof res.structuredContent === 'object') {
+    return res.structuredContent;
+  }
+  if (res?.isError) {
+    return { ok: false, error: res?.content?.[0]?.text || 'Update action failed' };
+  }
+  return null;
+}
+
+function syncUpdateUi() {
+  const panel = document.getElementById('ta-app');
+  if (!panel) return;
+  renderUpdateButton(panel);
+  if (uiState.updateDrawerOpen) renderDrawer(panel);
+}
+
+async function loadUpdateStatus({ check = false, force = false, auto = false } = {}) {
+  if (dataState.update.loading && !force) return;
+  if (!auto) {
+    dataState.update.loading = true;
+    dataState.update.error = null;
+    syncUpdateUi();
+  }
+  try {
+    const res = await callUpdateApi({
+      action: check ? 'check' : 'status',
+      ...(check ? { force: Boolean(force), auto: Boolean(auto) } : {})
+    });
+    if (!res) return;
+    if (check) dataState.update.checkedOnce = true;
+    dataState.update.info = res;
+    if (res.ok === false) {
+      dataState.update.error = res.error || null;
+      if (!auto && res.error) showToast(res.error);
+    } else {
+      dataState.update.error = null;
+    }
+  } catch (err) {
+    const msg = String(err?.message || err);
+    if (!auto) {
+      dataState.update.error = msg;
+      showToast(msg);
+    }
+  } finally {
+    if (!auto) dataState.update.loading = false;
+    syncUpdateUi();
+  }
+}
+
+function scheduleAutoUpdateCheck() {
+  if (autoUpdateScheduled) return;
+  autoUpdateScheduled = true;
+  setTimeout(() => {
+    void loadUpdateStatus({ check: true, auto: true });
+  }, 650);
+}
+
+async function applyPluginUpdate() {
+  const en = isEn();
+  if (dataState.update.applying) return;
+  dataState.update.applying = true;
+  dataState.update.error = null;
+  dataState.update.applyResult = null;
+  syncUpdateUi();
+  try {
+    const expectedVersion = dataState.update.info?.latest?.version || '';
+    const res = await callUpdateApi({
+      action: 'apply',
+      ...(expectedVersion ? { expectedVersion } : {})
+    });
+    if (!res) throw new Error(en ? 'Update service unavailable' : '更新服务不可用');
+    if (res.status) dataState.update.info = res.status;
+    dataState.update.applyResult = res;
+    if (res.ok) {
+      showToast(
+        en
+          ? `Updated to v${res.toVersion} — restart to apply`
+          : `已更新至 v${res.toVersion}，重启后生效`
+      );
+    } else {
+      dataState.update.error = res.error || (en ? 'Update failed' : '更新失败');
+      showToast(dataState.update.error);
+    }
+  } catch (err) {
+    dataState.update.error = String(err?.message || err);
+    showToast(dataState.update.error);
+  } finally {
+    dataState.update.applying = false;
+    syncUpdateUi();
+  }
+}
+
+async function toggleAutoCheck(enabled) {
+  const en = isEn();
+  try {
+    const res = await callUpdateApi({ action: 'set_prefs', autoCheck: Boolean(enabled) });
+    if (res) dataState.update.info = res;
+    showToast(
+      enabled
+        ? en
+          ? 'Auto-check enabled (every 12h)'
+          : '已开启后台自动检查（每 12 小时）'
+        : en
+          ? 'Auto-check disabled'
+          : '已关闭自动检查更新'
+    );
+  } catch (err) {
+    showToast(String(err?.message || err));
+  }
+  syncUpdateUi();
 }
 
 async function savePricingOverrides(overrides) {
@@ -246,7 +390,18 @@ function bindEvents() {
     if (t.closest('#ta-drawer-backdrop') || t.closest('[data-close-drawer]')) {
       uiState.inspectedSessionId = null;
       uiState.pricingDrawerOpen = false;
+      uiState.updateDrawerOpen = false;
       return renderDrawer(panel);
+    }
+
+    const copyTextBtn = t.closest('[data-copy-text]');
+    if (copyTextBtn) {
+      const txt = copyTextBtn.getAttribute('data-copy-text');
+      const msg = copyTextBtn.getAttribute('data-copy-msg') || (isEn() ? 'Copied' : '已复制');
+      if (txt && navigator.clipboard) {
+        navigator.clipboard.writeText(txt).then(() => showToast(msg)).catch(() => {});
+      }
+      return;
     }
 
     const copyBtn = t.closest('[data-copy-id]');
@@ -280,8 +435,35 @@ function bindEvents() {
 
     if (t.closest('#ta-pricing-btn')) {
       uiState.pricingDrawerOpen = !uiState.pricingDrawerOpen;
+      uiState.updateDrawerOpen = false;
       uiState.inspectedSessionId = null;
       return renderDrawer(panel);
+    }
+
+    if (t.closest('#ta-update-btn')) {
+      uiState.updateDrawerOpen = !uiState.updateDrawerOpen;
+      uiState.pricingDrawerOpen = false;
+      uiState.inspectedSessionId = null;
+      renderDrawer(panel);
+      if (uiState.updateDrawerOpen && !dataState.update.info && !dataState.update.loading) {
+        void loadUpdateStatus({ check: false });
+      }
+      return;
+    }
+
+    if (t.closest('#ta-update-check-btn')) {
+      void loadUpdateStatus({ check: true, force: true });
+      return;
+    }
+
+    if (t.closest('#ta-update-apply-btn')) {
+      void applyPluginUpdate();
+      return;
+    }
+
+    if (t.closest('#ta-update-reload-btn')) {
+      window.location.reload();
+      return;
     }
 
     if (t.closest('#ta-export-btn')) {
@@ -356,6 +538,7 @@ function bindEvents() {
     if (inspRow) {
       uiState.inspectedSessionId = inspRow.getAttribute('data-inspect-session');
       uiState.pricingDrawerOpen = false;
+      uiState.updateDrawerOpen = false;
       return renderDrawer(panel);
     }
 
@@ -467,6 +650,8 @@ function bindEvents() {
     } else if (t instanceof HTMLInputElement && t.id === 'ta-lowcache-cb') {
       uiState.onlyLowCache = Boolean(t.checked);
       renderExplorer(panel);
+    } else if (t instanceof HTMLInputElement && t.id === 'ta-update-autocheck-cb') {
+      void toggleAutoCheck(Boolean(t.checked));
     }
   });
 
@@ -498,9 +683,10 @@ function bindEvents() {
         uiState.exportMenuOpen = false;
         const m = panel.querySelector('#ta-export-menu');
         if (m) m.hidden = true;
-      } else if (uiState.inspectedSessionId || uiState.pricingDrawerOpen) {
+      } else if (uiState.inspectedSessionId || uiState.pricingDrawerOpen || uiState.updateDrawerOpen) {
         uiState.inspectedSessionId = null;
         uiState.pricingDrawerOpen = false;
+        uiState.updateDrawerOpen = false;
         renderDrawer(panel);
       }
       return;

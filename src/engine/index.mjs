@@ -53,6 +53,15 @@ export {
 } from '../shared/pricing.mjs';
 export { formatCompactTokens, formatUsd } from '../shared/format.mjs';
 export { parseProtoAll, parseProto } from './proto.mjs';
+export {
+  createPluginUpdater,
+  compareSemver,
+  RUNTIME_RELEASE_FILES,
+  UPDATE_BUNDLE_ASSET,
+  UPDATE_BUNDLE_SHA256_ASSET,
+  extractBundleFiles,
+  extractTarGzFiles
+} from './updater.mjs';
 
 const WORKER_THRESHOLD = 16;
 const RECONCILE_INTERVAL_MS = 30_000;

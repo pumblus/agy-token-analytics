@@ -3,7 +3,7 @@
  * Single source of truth used by engine, worker, MCP server, CLI, and UI.
  */
 
-export const ENGINE_VERSION = '0.1.0';
+export const ENGINE_VERSION = '0.2.0';
 export const TA_CACHE_SCHEMA_REV = 10;
 export const TA_HOT_WINDOW_MS = 7 * 86400 * 1000;
 

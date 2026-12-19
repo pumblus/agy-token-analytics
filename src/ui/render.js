@@ -4,7 +4,7 @@
  */
 
 import { formatCompactTokens, formatLastActive, formatUsd } from '../shared/format.mjs';
-import { getPricingCatalog } from '../shared/pricing.mjs';
+import { ENGINE_VERSION, getPricingCatalog } from '../shared/pricing.mjs';
 import {
   esc,
   renderCacheGaugeSvg,
@@ -35,7 +35,8 @@ const ICONS = {
   moon: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>`,
   search: `<svg class="ta-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>`,
   close: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>`,
-  copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`
+  copy: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`,
+  update: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 16V8"/><path d="m8.5 11.5 3.5-3.5 3.5 3.5"/></svg>`
 };
 
 function scenLabel(key) {
@@ -94,8 +95,8 @@ export function ensureSkeleton(panel) {
             </div>
             <p class="ta-subtitle">${
               en
-                ? 'Offline read-only telemetry from local SQLite trajectories · zero network requests'
-                : '本地 SQLite 轨迹离线只读遥测 · 零外部网络请求'
+                ? 'Local read-only SQLite telemetry · usage data never leaves your device'
+                : '本地 SQLite 轨迹只读遥测 · 统计数据绝不上传（支持按需检查新版）'
             }</p>
           </div>
         </div>
@@ -109,6 +110,11 @@ export function ensureSkeleton(panel) {
               ? `<button type="button" id="ta-theme-btn" class="ta-icon-btn ta-icon-btn--square" title="${en ? 'Toggle theme' : '切换明暗主题'}" aria-label="Toggle theme">${ICONS.moon}</button>`
               : ''
           }
+          <button type="button" id="ta-update-btn" class="ta-icon-btn ta-icon-btn--update" data-state="idle" title="${
+            en ? 'Check for updates & view install directory' : '检查插件更新与当前安装目录'
+          }">
+            ${ICONS.update}<span id="ta-update-btn-label" class="tnum">v${esc(ENGINE_VERSION)}</span><span id="ta-update-dot" class="ta-update-dot" hidden></span>
+          </button>
           <button type="button" id="ta-pricing-btn" class="ta-icon-btn" title="${en ? 'API pricing rates & overrides' : '查看/自定义 API 单价'}">
             ${ICONS.dollar}<span>${en ? 'Rates' : '单价'}</span>
           </button>
@@ -739,11 +745,188 @@ export function renderExplorer(panel, vm = getViewModel()) {
   }
 }
 
+export function renderUpdateButton(panel) {
+  const btn = panel.querySelector('#ta-update-btn');
+  const lbl = panel.querySelector('#ta-update-btn-label');
+  const dot = panel.querySelector('#ta-update-dot');
+  if (!btn || !lbl || !dot) return;
+  const en = isEn();
+  const info = dataState.update.info;
+  const installedVer = info?.installedVersion || ENGINE_VERSION;
+  const hasUpdate = Boolean(info?.hasUpdate && info?.latest?.version);
+  const restartRequired = Boolean(info?.restartRequired || dataState.update.applyResult?.ok);
+
+  if (restartRequired) {
+    btn.setAttribute('data-state', 'restart');
+    lbl.textContent = en ? 'Restart' : '待重启';
+    dot.hidden = false;
+  } else if (hasUpdate) {
+    btn.setAttribute('data-state', 'available');
+    lbl.textContent = `v${info.latest.version}`;
+    dot.hidden = false;
+  } else {
+    btn.setAttribute('data-state', 'idle');
+    lbl.textContent = `v${installedVer}`;
+    dot.hidden = true;
+  }
+}
+
 export function renderDrawer(panel, vm = getViewModel()) {
   const en = isEn();
   const backdrop = panel.querySelector('#ta-drawer-backdrop');
   const drawer = panel.querySelector('#ta-drawer');
   if (!backdrop || !drawer) return;
+
+  if (uiState.updateDrawerOpen) {
+    const u = dataState.update;
+    const info = u.info;
+    const installedVer = info?.installedVersion || ENGINE_VERSION;
+    const runningVer = info?.runningVersion || ENGINE_VERSION;
+    const latest = info?.latest || null;
+    const latestVer = latest?.version || '';
+    const hasUpdate = Boolean(info?.hasUpdate && latestVer);
+    const restartRequired = Boolean(info?.restartRequired || u.applyResult?.ok);
+    const canSelfUpdate = info ? info.canSelfUpdate !== false : true;
+    const blockReason = info?.blockReason || '';
+    const installRoot = info?.installRoot || '';
+    const driveLabel = info?.driveLabel || '';
+    const autoCheck = info ? info.autoCheck !== false : true;
+    const releaseUrl = latest?.htmlUrl || info?.releasesUrl || 'https://github.com/pumblus/agy-token-analytics/releases';
+    const lastCheckedText = info?.lastCheckedAt
+      ? formatLastActive(Math.floor(info.lastCheckedAt / 1000), en)
+      : en
+        ? 'Never'
+        : '尚未检查';
+
+    let fallbackCmd = '';
+    if (blockReason === 'git_dirty' && installRoot) {
+      fallbackCmd = `git -C "${installRoot}" status`;
+    } else if (installRoot) {
+      fallbackCmd = `node "${installRoot}/bin/cli.mjs" --update`;
+    }
+
+    let blockText = '';
+    if (blockReason === 'git_dirty') {
+      blockText = en
+        ? 'This install is a git checkout with local uncommitted changes. Commit/stash them before updating in place.'
+        : '当前目录是包含未提交修改的 Git 仓库。为防止覆盖本地代码，请先提交/暂存修改后再更新。';
+    } else if (blockReason === 'readonly') {
+      blockText = en
+        ? 'This plugin directory is read-only (likely managed by Antigravity or system permissions). Update via Antigravity or CLI.'
+        : '当前插件目录为只读（可能由 Antigravity 托管或受系统权限限制），请通过宿主或 CLI 更新。';
+    } else if (blockReason === 'missing_manifest') {
+      blockText = en
+        ? 'Could not locate a valid plugin.json at the detected install path.'
+        : '未在检测到的安装目录中找到有效的 plugin.json，已禁用自动覆盖。';
+    }
+
+    const statusAlertHtml = restartRequired
+      ? `<div class="ta-update-alert ta-update-alert--ok">` +
+        `<strong>${en ? 'Update installed — restart required' : '新版本已覆盖安装，重启后生效'}</strong>` +
+        `<p>${
+          dataState.mode === 'standalone'
+            ? en
+              ? 'Refresh this page to load the new dashboard, and restart your local --serve process for backend updates.'
+              : '点击下方按钮刷新页面即可载入新界面；若后端引擎有更新，请重启 --serve 进程。'
+            : en
+              ? 'Close and reopen this tab for the new UI. To reload the backend, go to Plugins → Installed → Token Analytics → MCP → ⋮ → Restart (or restart Antigravity).'
+              : '关闭并重新打开此页即可看到新界面；若后端有更新，请在 Plugins → Installed → Token Analytics → MCP → ⋮ → Restart（或重启 Antigravity）。'
+        }</p>` +
+        (dataState.mode === 'standalone'
+          ? `<button type="button" id="ta-update-reload-btn" class="ta-icon-btn" style="margin-top:6px">${en ? 'Reload Page' : '立即刷新页面'}</button>`
+          : '') +
+        `</div>`
+      : blockText
+        ? `<div class="ta-update-alert ta-update-alert--warn"><strong>${en ? 'In-place update paused' : '已暂停原地自动覆盖'}</strong><p>${esc(blockText)}</p>` +
+          (fallbackCmd
+            ? `<div class="ta-update-path-row" style="margin-top:6px"><code class="mono ta-update-code">${esc(fallbackCmd)}</code><button type="button" class="ta-icon-btn" style="height:24px;padding:0 7px;font-size:10.5px" data-copy-text="${esc(fallbackCmd)}" data-copy-msg="${en ? 'Command copied' : '已复制命令'}">${ICONS.copy}</button></div>`
+            : '') +
+          `</div>`
+        : '';
+
+    const errorAlertHtml = u.error
+      ? `<div class="ta-update-alert ta-update-alert--err"><strong>${en ? 'Update check / install error' : '检查或更新失败'}</strong><p>${esc(u.error)}</p>` +
+        `<p style="margin-top:4px;opacity:0.85">${
+          en
+            ? 'If you are behind a proxy (HTTP_PROXY only), try downloading manually from GitHub Releases.'
+            : '若处于无 TUN 代理或内网环境，可复制下方链接在浏览器打开 GitHub Releases 手动更新。'
+        }</p></div>`
+      : '';
+
+    const notesHtml = latest
+      ? `<div class="ta-update-box">` +
+        `<div class="ta-update-box-head"><span class="ta-drawer-section-title" style="margin:0">${esc(latest.name || `v${latestVer}`)}</span>` +
+        `<button type="button" class="ta-icon-btn" style="height:22px;padding:0 7px;font-size:10.5px" data-copy-text="${esc(releaseUrl)}" data-copy-msg="${en ? 'Release URL copied' : '已复制 Release 链接'}">${ICONS.copy}<span>${en ? 'Copy URL' : '复制链接'}</span></button></div>` +
+        (latest.body
+          ? `<pre class="ta-update-notes">${esc(latest.body)}</pre>`
+          : `<p class="ta-card-desc" style="margin:6px 0 0">${en ? 'No release notes provided.' : '该版本未填写更新说明。'}</p>`) +
+        `</div>`
+      : info?.noRelease
+        ? `<div class="ta-update-box"><p class="ta-card-desc" style="margin:0">${
+            en
+              ? 'No GitHub Release has been published yet. Publish a release tag (e.g. v0.2.0) to enable one-click updates.'
+              : '仓库尚未发布任何 GitHub Release。发布首个 Release 标签（如 v0.2.0）后即可一键检测与更新。'
+          }</p></div>`
+        : '';
+
+    const applyDisabled = u.applying || u.loading || !hasUpdate || !canSelfUpdate || restartRequired;
+    const applyLabel = u.applying
+      ? en
+        ? 'Updating…'
+        : '正在下载并覆盖…'
+      : hasUpdate
+        ? en
+          ? `Update to v${latestVer}`
+          : `立即更新至 v${latestVer}`
+        : en
+          ? 'Up to Date'
+          : '已是最新版本';
+
+    backdrop.hidden = false;
+    drawer.hidden = false;
+    drawer.innerHTML =
+      `<div class="ta-drawer-head">` +
+      `<div><h3 class="ta-drawer-title">${en ? 'Plugin Updates' : '插件版本与原地更新'}</h3>` +
+      `<p class="ta-card-desc">${en ? 'In-place GitHub Release updater · telemetry data is never uploaded.' : '从官方 GitHub Releases 校验并原地覆盖 · 统计数据绝不上传。'}</p></div>` +
+      `<button type="button" class="ta-icon-btn ta-icon-btn--square" data-close-drawer="1" aria-label="Close">${ICONS.close}</button>` +
+      `</div>` +
+      `<div class="ta-drawer-body">` +
+      `<div class="ta-drawer-kpis">` +
+      `<div class="ta-drawer-stat"><div class="ta-drawer-stat-lbl">${en ? 'Installed Version' : '当前已安装'}</div><div class="ta-drawer-stat-val tnum">v${esc(installedVer)}</div>` +
+      (runningVer !== installedVer ? `<div style="font-size:10px;color:var(--ta-muted);margin-top:2px">${en ? `Running v${esc(runningVer)}` : `运行中 v${esc(runningVer)}`}</div>` : '') +
+      `</div>` +
+      `<div class="ta-drawer-stat"><div class="ta-drawer-stat-lbl">${en ? 'Latest Release' : '远端最新版本'}</div><div class="ta-drawer-stat-val tnum" style="color:${hasUpdate ? 'var(--ta-ember)' : 'var(--ta-sage)'}">${latestVer ? `v${esc(latestVer)}` : info?.noRelease ? (en ? 'None' : '暂无') : '--'}</div>` +
+      `<div style="font-size:10px;color:var(--ta-muted);margin-top:2px">${en ? `Checked: ${esc(lastCheckedText)}` : `上次检查：${esc(lastCheckedText)}`}</div>` +
+      `</div></div>` +
+      statusAlertHtml +
+      errorAlertHtml +
+      `<div class="ta-update-box">` +
+      `<div class="ta-update-box-head"><span class="ta-drawer-section-title" style="margin:0">${en ? 'Target Install Directory' : '原地覆盖目标路径（自动识别老版本）'}</span>` +
+      (driveLabel ? `<span class="ta-update-drive-pill mono">${esc(driveLabel)}</span>` : '') +
+      `</div>` +
+      `<div class="ta-update-path-row">` +
+      `<code class="mono ta-update-code">${esc(installRoot || (en ? 'Detecting…' : '正在识别…'))}</code>` +
+      (installRoot ? `<button type="button" class="ta-icon-btn" style="height:24px;padding:0 7px;font-size:10.5px" data-copy-text="${esc(installRoot)}" data-copy-msg="${en ? 'Path copied' : '已复制安装路径'}">${ICONS.copy}</button>` : '') +
+      `</div>` +
+      `<p class="ta-card-desc" style="margin:6px 0 0">${
+        en
+          ? 'Updates stage on the same drive and preserve your cache DB and custom pricing in PLUGIN_DATA.'
+          : '更新包会在同盘符暂存、校验 SHA-256 后原子覆盖；PLUGIN_DATA 中的缓存库与自定义单价完全保留。'
+      }</p></div>` +
+      notesHtml +
+      `<label class="ta-update-toggle">` +
+      `<input type="checkbox" id="ta-update-autocheck-cb"${autoCheck ? ' checked' : ''}>` +
+      `<span>${en ? 'Auto-check GitHub Releases in background every 12h' : '每 12 小时在后台自动静默检查新版本（仅亮红点，确认后才覆盖）'}</span>` +
+      `</label>` +
+      `</div>` +
+      `<div class="ta-drawer-foot">` +
+      `<button type="button" class="ta-icon-btn" id="ta-update-check-btn"${u.loading || u.applying ? ' disabled' : ''}>${
+        u.loading ? (en ? 'Checking…' : '检查中…') : en ? 'Check Now' : '立即检查'
+      }</button>` +
+      `<button type="button" class="ta-icon-btn ta-icon-btn--primary" id="ta-update-apply-btn"${applyDisabled ? ' disabled' : ''}>${esc(applyLabel)}</button>` +
+      `</div>`;
+    return;
+  }
 
   if (uiState.pricingDrawerOpen) {
     const models = vm?.allModelNames || [];
@@ -881,6 +1064,7 @@ export function renderAll() {
   renderModels(panel, vm);
   renderScenarios(panel, vm);
   renderExplorer(panel, vm);
+  renderUpdateButton(panel);
   renderDrawer(panel, vm);
 }
 

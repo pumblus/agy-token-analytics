@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -175,4 +176,33 @@ test('CLI outputs pretty overview, --models markdown, and --json cleanly', async
   const tuiWide = await execFileAsync(process.execPath, [...baseArgs, '--tui', '--once', '--cols=108']);
   assert.match(tuiWide.stdout, /TOP MODELS/);
   assert.match(tuiWide.stdout, /TOP PROJECTS/);
+
+  // --check-update --json against loopback mock GitHub Releases endpoint
+  const mockSrv = await new Promise((resolve) => {
+    const s = http.createServer((_, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(
+        JSON.stringify({
+          tag_name: 'v9.9.9',
+          name: 'v9.9.9 Test',
+          body: 'Mock release notes',
+          html_url: 'https://github.com/pumblus/agy-token-analytics/releases/tag/v9.9.9',
+          assets: []
+        })
+      );
+    });
+    s.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise((r) => mockSrv.close(() => r())));
+  const mockPort = mockSrv.address().port;
+  const updRes = await execFileAsync(
+    process.execPath,
+    [CLI, '--check-update', '--json', `--data-dir=${dataDir}`],
+    { env: { ...process.env, TA_UPDATE_TEST_API_URL: `http://127.0.0.1:${mockPort}/latest` } }
+  );
+  const updJson = JSON.parse(updRes.stdout);
+  assert.equal(updJson.ok, true);
+  assert.equal(updJson.hasUpdate, true);
+  assert.equal(updJson.latest.version, '9.9.9');
+  assert.ok(updJson.installRoot);
 });

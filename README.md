@@ -11,10 +11,10 @@
     <a href="#mcp-tools">MCP Tools</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/version-v0.1.0-cf623c" alt="v0.1.0" />
+    <img src="https://img.shields.io/badge/version-v0.2.0-cf623c" alt="v0.2.0" />
     <img src="https://img.shields.io/badge/node-%3E%3D22.13-1d754e" alt="Node >= 22.13" />
     <img src="https://img.shields.io/badge/runtime%20deps-0-316696" alt="Zero runtime deps" />
-    <img src="https://img.shields.io/badge/network-offline%20read--only-181816" alt="Offline read-only" />
+    <img src="https://img.shields.io/badge/network-local%20telemetry%20%2B%20opt--out%20update-181816" alt="Local telemetry with optional update check" />
     <img src="https://img.shields.io/badge/license-MIT-6a50ab" alt="MIT License" />
   </p>
 </div>
@@ -66,7 +66,7 @@
   - Deduplicates `/btw` side-question fork snapshots (`trajectory_type === 22`) and folds them under their parent session.
   - Bills `step_type === 23` compaction checkpoints and attributes `MEMORY.md` / `knowledge/` operations.
   - Normalizes Gemini 4 (`Neon`, `Carbon`, `Argon`, `Hydrogen`, `Helium`), `Orchestrator`, Claude 4.x/5.5, and GPT-OSS models.
-- **100% Offline & Read-Only**: Zero network requests. Uses `immutable=1` read-only SQLite URIs so idle conversation DBs and 0-byte `-wal` files are never locked or touched.
+- **Local Read-Only Telemetry + In-Place Updater**: Conversation SQLite analytics are 100% local, read-only (`immutable=1` URIs), and never uploaded. A lightweight background check (every 12h, toggleable in the **Updates** drawer) checks GitHub Releases for new versions and supports verified one-click in-place updates into your existing install directory/drive while preserving `${PLUGIN_DATA}`.
 
 ## Benchmarks
 
@@ -122,6 +122,10 @@ node .../bin/cli.mjs --tui
 
 # Launch the full interactive web dashboard on http://127.0.0.1:4789
 node .../bin/cli.mjs --serve
+
+# Check for updates & update the current install directory in place
+node .../bin/cli.mjs --check-update
+node .../bin/cli.mjs --update
 ```
 
 ### Native `agy` CLI Status Line (`< 3ms` cached)
@@ -162,6 +166,7 @@ Pass `--lines=2` for an extra line showing your top model and live session cost.
 | `usage_report` | Model + CLI | Returns structured JSON + Markdown tables (`overview`, `models`, `projects`, `sessions`, `daily`, `scenarios`, `low_cache`, `hourly`) |
 | `query_usage` | App-only | Returns the compact Wire v2 dataset (supports `ifNoneMatchRev` ETag fast path) |
 | `save_pricing` | App-only | Saves custom `$/1M` API rate overrides to local `config.json` |
+| `manage_update` | App-only | Checks GitHub Releases (12h ETag cache, toggleable), shows detected install path/drive, and applies SHA-256 verified in-place updates |
 
 ## Custom Pricing Config
 

@@ -9,7 +9,7 @@ description: >-
 
 # Token Analytics
 
-All metrics are computed strictly offline from local Antigravity SQLite conversation trajectories (`~/.gemini/antigravity/conversations/*.db` and `~/.gemini/antigravity-cli/conversations/*.db`). Zero network requests are made.
+All metrics are computed strictly locally and read-only from Antigravity SQLite conversation trajectories (`~/.gemini/antigravity/conversations/*.db` and `~/.gemini/antigravity-cli/conversations/*.db`); usage data is never uploaded. Only the optional update checker queries GitHub Releases (`api.github.com/repos/pumblus/agy-token-analytics/releases/latest`) every 12 hours when enabled.
 
 ## Tool Routing
 

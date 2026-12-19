@@ -411,6 +411,38 @@ select:focus-visible {
   cursor: default;
 }
 
+.ta-icon-btn--update {
+  position: relative;
+}
+
+.ta-icon-btn--update[data-state="available"] {
+  border-color: var(--ta-ember);
+  color: var(--ta-ember);
+  font-weight: 600;
+}
+
+.ta-icon-btn--update[data-state="restart"] {
+  border-color: var(--ta-sage);
+  color: var(--ta-sage);
+  font-weight: 600;
+}
+
+.ta-update-dot {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--ta-ember);
+  box-shadow: 0 0 0 2px var(--ta-card);
+  animation: ta-pulse 2s infinite;
+}
+
+.ta-icon-btn--update[data-state="restart"] .ta-update-dot {
+  background: var(--ta-sage);
+}
+
 .ta-export-wrap {
   position: relative;
 }
@@ -1621,6 +1653,115 @@ table.ta-table {
   justify-content: space-between;
   gap: 8px;
   background: var(--ta-card);
+}
+
+.ta-update-box {
+  padding: 11px 12px;
+  border-radius: 10px;
+  background: var(--ta-bg);
+  border: 1px solid var(--ta-line);
+  min-width: 0;
+}
+
+.ta-update-box-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.ta-update-drive-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background: var(--ta-well);
+  border: 1px solid var(--ta-line);
+  color: var(--ta-ink);
+  flex-shrink: 0;
+}
+
+.ta-update-path-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+
+.ta-update-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: var(--ta-well);
+  border: 1px solid var(--ta-line-soft);
+  color: var(--ta-ink);
+  word-break: break-all;
+}
+
+.ta-update-notes {
+  margin: 6px 0 0;
+  padding: 8px;
+  max-height: 150px;
+  overflow-y: auto;
+  border-radius: 6px;
+  background: var(--ta-well);
+  border: 1px solid var(--ta-line-soft);
+  font-family: var(--ta-font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ta-ink);
+}
+
+.ta-update-toggle {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ta-muted);
+  cursor: pointer;
+}
+
+.ta-update-toggle input {
+  margin-top: 2px;
+  accent-color: var(--ta-ember);
+}
+
+.ta-update-alert {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--ta-line);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.ta-update-alert p {
+  margin: 4px 0 0;
+}
+
+.ta-update-alert--ok {
+  border-color: color-mix(in srgb, var(--ta-sage) 45%, var(--ta-line));
+  background: color-mix(in srgb, var(--ta-sage) 9%, var(--ta-card));
+  color: var(--ta-ink);
+}
+
+.ta-update-alert--warn {
+  border-color: color-mix(in srgb, #a86a12 45%, var(--ta-line));
+  background: color-mix(in srgb, #a86a12 9%, var(--ta-card));
+  color: var(--ta-ink);
+}
+
+.ta-update-alert--err {
+  border-color: color-mix(in srgb, var(--ta-ember) 45%, var(--ta-line));
+  background: color-mix(in srgb, var(--ta-ember) 9%, var(--ta-card));
+  color: var(--ta-ink);
 }
 
 /* Floating Tooltip & Toast */

@@ -20,6 +20,7 @@ import {
   ENGINE_VERSION,
   buildAnalyticsSummary,
   buildUsageReport,
+  createPluginUpdater,
   createTokenAnalyticsEngine,
   encodeWirePayload
 } from './engine.mjs';
@@ -37,6 +38,7 @@ function parseCliArgs(argv) {
     conversationsDir: '',
     cliConversationsDir: '',
     configPath: '',
+    pluginRoot: '',
     channel: 'stable'
   };
   const takeValue = (args, idx, prefix) => {
@@ -76,6 +78,12 @@ function parseCliArgs(argv) {
       i += m.step;
       continue;
     }
+    m = takeValue(argv, i, '--plugin-root');
+    if (m) {
+      opts.pluginRoot = m.val;
+      i += m.step;
+      continue;
+    }
     m = takeValue(argv, i, '--channel');
     if (m) {
       opts.channel = m.val === 'insiders' ? 'insiders' : 'stable';
@@ -100,6 +108,12 @@ async function main() {
     channel: cli.channel,
     configPath: cli.configPath,
     enableWatch: true
+  });
+
+  const updater = createPluginUpdater({
+    dataDir: cli.dataDir,
+    installRoot: cli.pluginRoot || process.env.PLUGIN_ROOT || path.resolve(__dirname, '..'),
+    runningVersion: ENGINE_VERSION
   });
 
   const shutdown = () => {
@@ -321,6 +335,45 @@ async function main() {
             visibility: ['app']
           }
         }
+      },
+      {
+        name: 'manage_update',
+        title: 'Manage Plugin Updates',
+        description:
+          'App-only tool to check GitHub Releases for agy-token-analytics updates, toggle 12h auto-check, and apply verified in-place updates to the current plugin install directory.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            action: {
+              type: 'string',
+              enum: ['status', 'check', 'apply', 'set_prefs'],
+              description: 'Update action to perform.'
+            },
+            force: {
+              type: 'boolean',
+              description: 'Bypass 12-hour check cache when action is check.'
+            },
+            auto: {
+              type: 'boolean',
+              description: 'Mark check as silent background auto-check.'
+            },
+            autoCheck: {
+              type: 'boolean',
+              description: 'Enable or disable automatic background update checks.'
+            },
+            expectedVersion: {
+              type: 'string',
+              description: 'Optional semantic version confirmation guard when action is apply.'
+            }
+          },
+          required: ['action'],
+          additionalProperties: false
+        },
+        _meta: {
+          ui: {
+            visibility: ['app']
+          }
+        }
       }
     ]
   }));
@@ -439,6 +492,37 @@ async function main() {
         return {
           content: [{ type: 'text', text: `Saved custom pricing overrides to ${saved.writablePath}.` }],
           structuredContent: cfgInfo
+        };
+      }
+
+      if (name === 'manage_update') {
+        const action = String(args.action || 'status');
+        let result;
+        if (action === 'check') {
+          result = await updater.checkForUpdate({ force: Boolean(args.force), auto: Boolean(args.auto) });
+        } else if (action === 'set_prefs') {
+          result = updater.setPreferences({ autoCheck: args.autoCheck !== false });
+        } else if (action === 'apply') {
+          result = await updater.applyUpdate({
+            expectedVersion: typeof args.expectedVersion === 'string' ? args.expectedVersion : ''
+          });
+        } else {
+          result = updater.getStatus();
+        }
+        const summary =
+          action === 'apply'
+            ? result.ok
+              ? `Updated ${result.fromVersion} -> ${result.toVersion} in ${result.installRoot} (${result.updatedCount} files, ${result.formatUsed}). Restart MCP server to load new backend.`
+              : `Update failed: ${result.error || result.blockReason || 'unknown error'}`
+            : result.hasUpdate && result.latest
+              ? `Update available: v${result.installedVersion} -> v${result.latest.version} (${result.installRoot}).`
+              : result.error
+                ? `Update status: ${result.error}`
+                : `agy-token-analytics v${result.installedVersion} (${result.installRoot}) — up to date.`;
+        return {
+          isError: action === 'apply' && !result.ok && !result.upToDate,
+          content: [{ type: 'text', text: summary }],
+          structuredContent: result
         };
       }
 

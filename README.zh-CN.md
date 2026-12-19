@@ -11,10 +11,10 @@
     <a href="#mcp-工具">MCP 工具</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/version-v0.1.0-cf623c" alt="v0.1.0" />
+    <img src="https://img.shields.io/badge/version-v0.2.0-cf623c" alt="v0.2.0" />
     <img src="https://img.shields.io/badge/node-%3E%3D22.13-1d754e" alt="Node >= 22.13" />
     <img src="https://img.shields.io/badge/runtime%20deps-0-316696" alt="零运行依赖" />
-    <img src="https://img.shields.io/badge/network-纯离线只读-181816" alt="纯离线只读" />
+    <img src="https://img.shields.io/badge/network-本地遥测%20·%20可选更新检查-181816" alt="本地遥测与可选更新检查" />
     <img src="https://img.shields.io/badge/license-MIT-6a50ab" alt="MIT License" />
   </p>
 </div>
@@ -62,7 +62,7 @@
   - **会话详情抽屉 & 单价设置抽屉**：点击任意会话查看逐模型/逐日/子代理明细并一键复制 ID；点击 `Rates` 透明查看并自定义 `$/1M` API 单价覆盖。
   - **一键导出 & 快捷键**：支持复制 Markdown、下载 CSV / JSON；支持 `/` 搜索、`r` 刷新、`Esc` 关闭抽屉。
 - **严谨口径**：同时扫描 App 与 CLI 双库；对 `/btw` 支线快照（`trajectory_type === 22`）精确去重并折叠到父会话；计入 `step_type === 23` 上下文压缩开销与 `MEMORY.md` / `knowledge/` 记忆归因。
-- **100% 离线只读零锁**：零外部网络请求；对空闲库采用 `immutable=1` 只读 URI，绝不锁定或改写 0 字节 `-wal` 的 `mtime`。
+- **本地只读零锁 + 原地一键更新**：统计数据 100% 在本地通过 `immutable=1` 只读 URI 扫描，绝不上传、绝不锁定或改写 0 字节 `-wal`。右上角内置版本更新抽屉，默认每 12 小时在后台静默检查 GitHub Releases（可一键关闭）；确认更新后在**当前老版本所在盘符/目录**同盘暂存、校验 SHA-256 并原子覆盖，`PLUGIN_DATA` 内的缓存库与自定义单价完整保留。
 
 ## 性能基准
 
@@ -109,6 +109,10 @@ node .../bin/cli.mjs --tui
 
 # 本地浏览器启动完整交互仪表盘（http://127.0.0.1:4789）
 node .../bin/cli.mjs --serve
+
+# 命令行检查并原地更新当前安装目录
+node .../bin/cli.mjs --check-update
+node .../bin/cli.mjs --update
 ```
 
 ### AGY CLI 原生底部状态条（`--statusline`，`< 3ms`）
@@ -147,6 +151,7 @@ node ~/.gemini/config/plugins/agy-token-analytics/bin/cli.mjs --print-statusline
 | `usage_report` | 模型 + CLI | 返回结构化 JSON + Markdown 报表（支持 `overview` / `models` / `projects` / `sessions` / `daily` / `scenarios` / `low_cache` / `hourly`） |
 | `query_usage` | 仅 App | 返回 Wire v2 压缩数据集（支持 `ifNoneMatchRev` 无变更极速返回） |
 | `save_pricing` | 仅 App | 保存自定义 `$/1M` API 单价覆盖至本地 `config.json` |
+| `manage_update` | 仅 App | 后台静默检查 GitHub Releases（12h ETag 节流，带开关），展示当前盘符/安装路径并执行 SHA-256 校验原地覆盖 |
 
 ## 许可证
 

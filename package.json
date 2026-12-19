@@ -1,6 +1,6 @@
 {
   "name": "agy-token-analytics",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Ultra-fast local offline Token Analytics, prompt cache telemetry, and API cost estimation for Antigravity App and CLI.",
   "type": "module",
   "license": "MIT",
@@ -30,9 +30,10 @@
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:check": "node scripts/build.mjs --check",
+    "pack:release": "node scripts/pack-release.mjs",
     "check": "node scripts/check.mjs",
     "test": "node --test tests/*.test.mjs",
-    "test:unit": "node --test tests/engine.test.mjs tests/mcp-server.test.mjs tests/cli.test.mjs",
+    "test:unit": "node --test tests/engine.test.mjs tests/updater.test.mjs tests/mcp-server.test.mjs tests/cli.test.mjs",
     "validate": "agy plugin validate . --strict --json"
   },
   "devDependencies": {

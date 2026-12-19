@@ -38,6 +38,7 @@ export const uiState = {
   showAllModels: false,
   inspectedSessionId: null,
   pricingDrawerOpen: false,
+  updateDrawerOpen: false,
   exportMenuOpen: false
 };
 
@@ -50,7 +51,15 @@ export const dataState = {
   fetchedAt: 0,
   payload: null,
   summary: null,
-  userPricingEntries: []
+  userPricingEntries: [],
+  update: {
+    loading: false,
+    applying: false,
+    checkedOnce: false,
+    info: null,
+    error: null,
+    applyResult: null
+  }
 };
 
 export function isEn() {

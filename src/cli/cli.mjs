@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import {
   ENGINE_VERSION,
   buildUsageReport,
+  createPluginUpdater,
   createTokenAnalyticsEngine,
   encodeWirePayload,
   formatCompactTokens,
@@ -36,6 +37,9 @@ function parseArgs(argv) {
     conversationsDir: '',
     cliConversationsDir: '',
     configPath: '',
+    pluginRoot: '',
+    checkUpdate: false,
+    update: false,
     force: false,
     json: false,
     serve: false,
@@ -79,6 +83,9 @@ function parseArgs(argv) {
     else if (key === '--conversations-dir') opts.conversationsDir = nextVal();
     else if (key === '--cli-conversations-dir') opts.cliConversationsDir = nextVal();
     else if (key === '--config-path') opts.configPath = nextVal();
+    else if (key === '--plugin-root') opts.pluginRoot = nextVal();
+    else if (key === '--check-update') opts.checkUpdate = true;
+    else if (key === '--update') opts.update = true;
     else if (key === '--force') opts.force = true;
     else if (key === '--hard') opts.force = 'hard';
     else if (key === '--json') opts.json = true;
@@ -181,7 +188,12 @@ function renderPrettyOverview(report, payload, color) {
   return out.join('\n');
 }
 
-function startLocalServer(engine, opts) {
+function isAllowedLocalOrigin(origin) {
+  if (!origin) return true;
+  return /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/i.test(String(origin));
+}
+
+function startLocalServer(engine, opts, updater) {
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', 'http://127.0.0.1');
 
@@ -265,6 +277,69 @@ function startLocalServer(engine, opts) {
       return;
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/update') {
+      try {
+        const action = url.searchParams.get('action') || 'status';
+        const force = url.searchParams.get('force') === '1' || url.searchParams.get('force') === 'true';
+        const auto = url.searchParams.get('auto') === '1' || url.searchParams.get('auto') === 'true';
+        const payload =
+          action === 'check'
+            ? await updater.checkForUpdate({ force, auto })
+            : updater.getStatus();
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify(payload));
+      } catch (err) {
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+        res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.pathname === '/api/update') {
+      if (!isAllowedLocalOrigin(req.headers.origin)) {
+        res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: false, error: 'Cross-origin update requests are forbidden.' }));
+        return;
+      }
+      let body = '';
+      let tooLarge = false;
+      req.on('data', (chunk) => {
+        body += chunk;
+        if (body.length > 16 * 1024) {
+          tooLarge = true;
+          req.destroy();
+        }
+      });
+      req.on('end', async () => {
+        if (tooLarge) return;
+        try {
+          const parsed = JSON.parse(body || '{}');
+          const action = String(parsed?.action || 'status');
+          let result;
+          if (action === 'check') {
+            result = await updater.checkForUpdate({
+              force: Boolean(parsed.force),
+              auto: Boolean(parsed.auto)
+            });
+          } else if (action === 'set_prefs') {
+            result = updater.setPreferences({ autoCheck: parsed.autoCheck !== false });
+          } else if (action === 'apply') {
+            result = await updater.applyUpdate({
+              expectedVersion: typeof parsed.expectedVersion === 'string' ? parsed.expectedVersion : ''
+            });
+          } else {
+            result = updater.getStatus();
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end(JSON.stringify(result));
+        } catch (err) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ ok: false, error: err?.message || String(err) }));
+        }
+      });
+      return;
+    }
+
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     res.end('Not found');
   });
@@ -322,6 +397,11 @@ Filters & Output:
 
 Interactive Web UI:
   --serve [--port=4789] Launch local interactive dashboard on 127.0.0.1
+
+Updates:
+  --check-update        Check GitHub Releases for a newer version
+  --update              Download & verify latest release into current install dir
+  --plugin-root=<dir>   Override detected plugin install directory
 `);
 }
 
@@ -348,6 +428,49 @@ async function main() {
     return;
   }
 
+  const updater = createPluginUpdater({
+    dataDir: opts.dataDir,
+    installRoot: opts.pluginRoot || process.env.PLUGIN_ROOT || path.resolve(__dirname, '..'),
+    runningVersion: ENGINE_VERSION
+  });
+
+  if (opts.checkUpdate) {
+    const res = await updater.checkForUpdate({ force: true });
+    if (opts.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else if (!res.ok) {
+      console.error(`[update] ${res.error || 'Update check failed'}`);
+      process.exitCode = 1;
+    } else if (res.hasUpdate && res.latest) {
+      console.log(`Update available: v${res.installedVersion} -> v${res.latest.version}`);
+      console.log(`Install path:     ${res.installRoot} (${res.driveLabel})`);
+      console.log(`Release URL:      ${res.latest.htmlUrl}`);
+    } else if (res.noRelease) {
+      console.log(`No GitHub Release published yet (current: v${res.installedVersion}, path: ${res.installRoot}).`);
+    } else {
+      console.log(`Up to date: v${res.installedVersion} (${res.installRoot})`);
+    }
+    return;
+  }
+
+  if (opts.update) {
+    const res = await updater.applyUpdate();
+    if (opts.json) {
+      console.log(JSON.stringify(res, null, 2));
+    } else if (res.ok) {
+      console.log(`Updated agy-token-analytics: v${res.fromVersion} -> v${res.toVersion}`);
+      console.log(`Install path: ${res.installRoot} (${res.driveLabel})`);
+      console.log(`Files updated: ${res.updatedCount} (${res.formatUsed}). Restart any running MCP server/dashboard.`);
+    } else if (res.upToDate) {
+      console.log(res.error);
+    } else {
+      console.error(`[update] ${res.error || res.blockReason || 'Update failed'}`);
+      process.exitCode = 1;
+    }
+    if (!res.ok && !res.upToDate) process.exitCode = 1;
+    return;
+  }
+
   const engine = createTokenAnalyticsEngine({
     dataDir: opts.dataDir,
     conversationsDir: opts.conversationsDir,
@@ -358,7 +481,7 @@ async function main() {
   });
 
   if (opts.serve) {
-    startLocalServer(engine, opts);
+    startLocalServer(engine, opts, updater);
     return;
   }
 

@@ -144,7 +144,7 @@ test('standalone dist/ MCP server serves resources, open_usage, usage_report, wi
 
   const tools = await client.request('tools/list');
   const names = tools.tools.map((x) => x.name).sort();
-  assert.deepEqual(names, ['open_usage', 'query_usage', 'save_pricing', 'usage_report']);
+  assert.deepEqual(names, ['manage_update', 'open_usage', 'query_usage', 'save_pricing', 'usage_report']);
   for (const n of names) {
     assert.ok(`mcp_agy-token-analytics_ta_${n}`.length <= 64);
   }
@@ -173,4 +173,19 @@ test('standalone dist/ MCP server serves resources, open_usage, usage_report, wi
   assert.ok(!saveRes.isError);
   assert.equal(saveRes.structuredContent.hasCustomPricing, true);
   assert.ok(fs.existsSync(path.join(dataDir, 'config.json')));
+
+  const updStatus = await client.request('tools/call', {
+    name: 'manage_update',
+    arguments: { action: 'status' }
+  });
+  assert.ok(!updStatus.isError);
+  assert.equal(typeof updStatus.structuredContent.installRoot, 'string');
+  assert.equal(updStatus.structuredContent.autoCheck, true);
+
+  const updPref = await client.request('tools/call', {
+    name: 'manage_update',
+    arguments: { action: 'set_prefs', autoCheck: false }
+  });
+  assert.ok(!updPref.isError);
+  assert.equal(updPref.structuredContent.autoCheck, false);
 });

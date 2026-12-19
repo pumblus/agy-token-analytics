@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dev dependencies
+        run: npm ci
+
+      - name: Verify pre-built bundles
+        run: npm run build:check
+
+      - name: Syntax check
+        run: npm run check
+
+      - name: Run unit tests
+        run: npm run test:unit
+
+      - name: Verify tag matches package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PKG_VER="$(node -p "require('./package.json').version")"
+          PLG_VER="$(node -p "require('./plugin.json').version")"
+          if [ "$TAG" != "v${PKG_VER}" ] || [ "$PKG_VER" != "$PLG_VER" ]; then
+            echo "Version mismatch: tag=${TAG}, package.json=${PKG_VER}, plugin.json=${PLG_VER}" >&2
+            exit 1
+          fi
+
+      - name: Pack verified release bundle
+        run: npm run pack:release
+
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          if ! echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+'; then
+            TAG="v$(node -p "require('./package.json').version")"
+          fi
+          ASSETS="release-artifacts/agy-token-analytics-bundle.json.gz release-artifacts/agy-token-analytics-bundle.json.gz.sha256"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" $ASSETS --clobber
+          else
+            gh release create "$TAG" $ASSETS --title "$TAG" --generate-notes
+          fi
