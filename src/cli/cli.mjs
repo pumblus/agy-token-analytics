@@ -14,7 +14,7 @@ import {
   formatCompactTokens,
   formatUsd
 } from '../engine/index.mjs';
-import { formatStatuslineSnippet, runStatusline } from './statusline.mjs';
+import { formatStatuslineSnippet, refreshQuotaCache, runStatusline } from './statusline.mjs';
 import { runInteractiveTui } from './tui.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -41,6 +41,7 @@ function parseArgs(argv) {
     serve: false,
     port: 4789,
     statusline: false,
+    refreshQuotaCache: false,
     lines: 1,
     printStatuslineCmd: false,
     tui: false,
@@ -84,6 +85,7 @@ function parseArgs(argv) {
     else if (key === '--serve') opts.serve = true;
     else if (key === '--port') opts.port = Number(nextVal()) || 0;
     else if (key === '--statusline') opts.statusline = true;
+    else if (key === '--refresh-quota-cache') opts.refreshQuotaCache = true;
     else if (key === '--lines') opts.lines = Number(nextVal()) || 1;
     else if (key === '--print-statusline-cmd') opts.printStatuslineCmd = true;
     else if (key === '--tui') opts.tui = true;
@@ -337,8 +339,12 @@ async function main() {
     console.log(formatStatuslineSnippet(path.resolve(__dirname, '../bin/cli.mjs')));
     return;
   }
+  if (opts.refreshQuotaCache) {
+    await refreshQuotaCache(opts.dataDir);
+    return;
+  }
   if (opts.statusline) {
-    await runStatusline(opts);
+    await runStatusline(opts, path.resolve(__dirname, '../bin/cli.mjs'));
     return;
   }
 

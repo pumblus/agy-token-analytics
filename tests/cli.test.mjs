@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
@@ -83,6 +83,83 @@ test('CLI outputs pretty overview, --models markdown, and --json cleanly', async
   assert.ok(fs.existsSync(path.join(dataDir, 'statusline-snap.json')), 'statusline writes micro-snapshot');
   const sl2 = await execFileAsync(process.execPath, [...baseArgs, '--statusline', '--lines=2', '--cols=110']);
   assert.match(sl2.stdout, /Gemini 4 Hydrogen/);
+
+  // Helper to pipe JSON stdin into --statusline
+  const runSlStdin = (payload, extraArgs = []) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [...baseArgs, '--statusline', ...extraArgs], {
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (c) => (out += c.toString('utf8')));
+      child.stderr.on('data', (c) => (err += c.toString('utf8')));
+      child.on('exit', (code) => (code === 0 ? resolve(out) : reject(new Error(`exit ${code}: ${err}`))));
+      child.stdin.end(JSON.stringify(payload));
+    });
+
+  const future5h = new Date(Date.now() + 4 * 3600_000).toISOString();
+  const future7d = new Date(Date.now() + 16 * 3600_000).toISOString();
+
+  // Gemini dual quota from stdin
+  const slGemini = await runSlStdin({
+    terminal_width: 120,
+    model: { id: 'Gemini 4 Neon (High)' },
+    quota: {
+      'gemini-5h': { remaining_fraction: 0.73, reset_time: future5h },
+      'gemini-weekly': { remaining_fraction: 0.43, reset_time: future7d },
+      '3p-5h': { remaining_fraction: 1.0 },
+      '3p-weekly': { remaining_fraction: 0.9 }
+    }
+  });
+  assert.match(slGemini, /5h 73%\(4h\)/);
+  assert.match(slGemini, /7d 43%\(16h\)/);
+
+  // Claude model picks 3p buckets
+  const slClaude = await runSlStdin({
+    terminal_width: 120,
+    model: { id: 'Claude Sonnet 5.5 (High)' },
+    quota: {
+      'gemini-5h': { remaining_fraction: 0.1 },
+      '3p-5h': { remaining_fraction: 0.85 },
+      '3p-weekly': { remaining_fraction: 0.62 }
+    }
+  });
+  assert.match(slClaude, /5h 85%/);
+  assert.match(slClaude, /7d 62%/);
+
+  // Narrow width omits countdowns cleanly
+  const slNarrow = await runSlStdin({
+    terminal_width: 65,
+    model: { id: 'Gemini 4 Neon (High)' },
+    quota: {
+      'gemini-5h': { remaining_fraction: 0.73, reset_time: future5h },
+      'gemini-weekly': { remaining_fraction: 0.43, reset_time: future7d }
+    }
+  });
+  assert.match(slNarrow, /5h 73% · 7d 43%/);
+
+  // Partial stdin.quota merges with cached quota-snap.json
+  fs.writeFileSync(
+    path.join(dataDir, 'quota-snap.json'),
+    JSON.stringify({
+      ts: Date.now(),
+      buckets: {
+        'gemini-5h': { remaining_fraction: 0.71, reset_time: future5h },
+        'gemini-weekly': { remaining_fraction: 0.41, reset_time: future7d }
+      }
+    }),
+    'utf8'
+  );
+  const slMerged = await runSlStdin({
+    terminal_width: 110,
+    model: { id: 'Gemini 4 Neon (High)' },
+    quota: {
+      'gemini-weekly': { remaining_fraction: 0.43, reset_time: future7d }
+    }
+  });
+  assert.match(slMerged, /5h 71%\(4h\)/);
+  assert.match(slMerged, /7d 43%\(16h\)/);
 
   // --print-statusline-cmd
   const snp = await execFileAsync(process.execPath, [CLI, '--print-statusline-cmd']);
