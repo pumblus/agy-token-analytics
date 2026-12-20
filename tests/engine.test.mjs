@@ -65,7 +65,7 @@ function initConvSchema(db) {
 }
 
 test('pricing catalog, cache savings, pool classification, and wire v2 round-trip', () => {
-  assert.equal(ENGINE_VERSION, '0.2.0');
+  assert.equal(ENGINE_VERSION, '0.2.1');
   assert.equal(TA_CACHE_SCHEMA_REV, 10);
   assert.equal(classifyModelPool({ label: 'Claude Sonnet 4.6' }), 'Claude');
   assert.equal(classifyModelPool({ slug: 'gpt-oss-120b-maas' }), 'Claude');

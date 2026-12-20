@@ -11,7 +11,7 @@
     <a href="#mcp-tools">MCP Tools</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/version-v0.2.0-cf623c" alt="v0.2.0" />
+    <img src="https://img.shields.io/badge/version-v0.2.1-cf623c" alt="v0.2.1" />
     <img src="https://img.shields.io/badge/node-%3E%3D22.13-1d754e" alt="Node >= 22.13" />
     <img src="https://img.shields.io/badge/runtime%20deps-0-316696" alt="Zero runtime deps" />
     <img src="https://img.shields.io/badge/network-local%20telemetry%20%2B%20opt--out%20update-181816" alt="Local telemetry with optional update check" />

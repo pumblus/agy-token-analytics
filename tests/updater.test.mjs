@@ -17,6 +17,8 @@ import {
   extractBundleFiles,
   extractTarGzFiles,
   isValidSemver,
+  parseReleaseAtomEntry,
+  parseWebRedirectLocation,
   sha256Buffer
 } from '../src/engine/updater.mjs';
 import { packReleaseBundle } from '../scripts/pack-release.mjs';
@@ -510,4 +512,100 @@ test('applyReleaseFiles rolls back all files on mid-commit failure', (t) => {
     fs.readdirSync(installDir).filter((n) => n.startsWith('.ta-update-')),
     []
   );
+});
+
+test('web redirect + Atom feed parser, API 403 fallback, and 404 bundle->tarball fallback', async (t) => {
+  assert.deepEqual(
+    parseWebRedirectLocation('https://github.com/pumblus/agy-token-analytics/releases/tag/v0.2.1'),
+    { tagName: 'v0.2.1', version: '0.2.1' }
+  );
+  assert.equal(parseWebRedirectLocation('https://github.com/pumblus/agy-token-analytics/releases'), null);
+
+  const sampleAtom = `<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <entry>
+    <id>tag:github.com,2008:Repository/123/v0.2.1</id>
+    <updated>2026-12-20T08:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://github.com/pumblus/agy-token-analytics/releases/tag/v0.2.1"/>
+    <title>v0.2.1</title>
+    <content type="html">&lt;p&gt;Fix &amp;amp; bypass rate limits&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Web redirect&lt;/li&gt;&lt;/ul&gt;</content>
+  </entry>
+</feed>`;
+  const parsedAtom = parseReleaseAtomEntry(sampleAtom, 'v0.2.1');
+  assert.equal(parsedAtom.name, 'v0.2.1');
+  assert.equal(parsedAtom.publishedAt, '2026-12-20T08:00:00Z');
+  assert.match(parsedAtom.body, /Fix & bypass rate limits/);
+  assert.match(parsedAtom.body, /- Web redirect/);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'ta-web-fallback-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  const installDir = path.join(tmp, 'plugin');
+  const dataDir = path.join(tmp, 'data');
+  writeSyntheticPlugin(installDir, '0.2.0', 'old-v020');
+
+  const tarV021 = buildSyntheticTarGz(
+    'pumblus-agy-token-analytics-v021',
+    RUNTIME_RELEASE_FILES.map((rel) => ({
+      relPath: rel,
+      content:
+        rel === 'plugin.json' || rel === 'package.json'
+          ? JSON.stringify({ name: 'agy-token-analytics', version: '0.2.1' })
+          : `// ${rel} 0.2.1 web-fallback\n`
+    }))
+  );
+
+  let apiHits = 0;
+  let webHits = 0;
+  const srv = await startMockServer((req, res) => {
+    if (req.url === '/api/latest') {
+      apiHits += 1;
+      res.writeHead(403, { 'Content-Type': 'application/json', 'x-ratelimit-remaining': '0' });
+      res.end(JSON.stringify({ message: 'API rate limit exceeded' }));
+      return;
+    }
+    if (req.url === '/pumblus/agy-token-analytics/releases/latest') {
+      webHits += 1;
+      res.writeHead(302, { Location: `${srv.url}/pumblus/agy-token-analytics/releases/tag/v0.2.1` });
+      res.end();
+      return;
+    }
+    if (req.url === '/pumblus/agy-token-analytics/releases.atom') {
+      res.writeHead(200, { 'Content-Type': 'application/atom+xml' });
+      res.end(sampleAtom);
+      return;
+    }
+    if (req.url === '/pumblus/agy-token-analytics/archive/refs/tags/v0.2.1.tar.gz') {
+      res.writeHead(200, { 'Content-Type': 'application/gzip' });
+      res.end(tarV021);
+      return;
+    }
+    // Simulate missing bundle asset (404) so updater falls back cleanly to tarball
+    res.writeHead(404);
+    res.end('Not Found');
+  });
+  t.after(() => srv.close());
+
+  const updater = createPluginUpdater({
+    dataDir,
+    installRoot: installDir,
+    runningVersion: '0.2.0',
+    releaseApiUrl: `${srv.url}/api/latest`,
+    releaseWebUrl: `${srv.url}/pumblus/agy-token-analytics/releases/latest`,
+    releaseAtomUrl: `${srv.url}/pumblus/agy-token-analytics/releases.atom`
+  });
+
+  const chk = await updater.checkForUpdate({ force: true });
+  assert.equal(chk.ok, true);
+  assert.equal(chk.source, 'web');
+  assert.equal(chk.hasUpdate, true);
+  assert.equal(chk.latest.version, '0.2.1');
+  assert.match(chk.latest.body, /bypass rate limits/);
+  assert.equal(apiHits, 1);
+  assert.equal(webHits, 1);
+
+  const applied = await updater.applyUpdate({ expectedVersion: '0.2.1' });
+  assert.equal(applied.ok, true);
+  assert.equal(applied.formatUsed, 'tarball');
+  assert.equal(applied.toVersion, '0.2.1');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(installDir, 'plugin.json'), 'utf8')).version, '0.2.1');
 });

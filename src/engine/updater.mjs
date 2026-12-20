@@ -22,6 +22,8 @@ export const UPDATE_REPO_OWNER = 'pumblus';
 export const UPDATE_REPO_NAME = 'agy-token-analytics';
 export const UPDATE_REPO_URL = `https://github.com/${UPDATE_REPO_OWNER}/${UPDATE_REPO_NAME}`;
 export const UPDATE_RELEASES_URL = `${UPDATE_REPO_URL}/releases`;
+export const UPDATE_WEB_LATEST_URL = `${UPDATE_RELEASES_URL}/latest`;
+export const UPDATE_ATOM_URL = `${UPDATE_RELEASES_URL}.atom`;
 export const UPDATE_API_URL = `https://api.github.com/repos/${UPDATE_REPO_OWNER}/${UPDATE_REPO_NAME}/releases/latest`;
 export const UPDATE_BUNDLE_ASSET = 'agy-token-analytics-bundle.json.gz';
 export const UPDATE_BUNDLE_SHA256_ASSET = 'agy-token-analytics-bundle.json.gz.sha256';
@@ -728,6 +730,121 @@ async function readResponseWithLimit(response, maxBytes) {
   return Buffer.concat(chunks, total);
 }
 
+function decodeXmlEntities(str) {
+  return String(str || '')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&#(\d+);/g, (_, num) => {
+      const cp = parseInt(num, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : '';
+    })
+    .replace(/&amp;/g, '&');
+}
+
+function atomHtmlToText(html) {
+  const unescapedXml = decodeXmlEntities(html)
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(?:p|div|li|h[1-6]|tr)>/gi, '\n')
+    .replace(/<li\b[^>]*>/gi, '- ')
+    .replace(/<[^>]+>/g, '');
+  return decodeXmlEntities(unescapedXml)
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+export function parseWebRedirectLocation(locationHeader) {
+  const raw = String(locationHeader || '').trim();
+  if (!raw) return null;
+  const match = raw.match(/\/releases\/tag\/([^/?#]+)/);
+  if (!match) return null;
+  let tagName;
+  try {
+    tagName = decodeURIComponent(match[1]).trim();
+  } catch {
+    tagName = match[1].trim();
+  }
+  const version = tagName.replace(/^[vV]/, '');
+  if (!isValidSemver(version)) return null;
+  return { tagName, version };
+}
+
+export function parseReleaseAtomEntry(xmlText, targetTagName) {
+  const xml = String(xmlText || '');
+  const want = String(targetTagName || '').trim();
+  if (!xml || !want) return null;
+  const entryRe = /<entry\b[^>]*>([\s\S]*?)<\/entry>/gi;
+  let match;
+  while ((match = entryRe.exec(xml)) !== null) {
+    const block = match[1];
+    const linkMatch = block.match(/<link\b[^>]*href="([^"]*\/releases\/tag\/([^"?#]+))"[^>]*>/i);
+    const idMatch = block.match(/<id[^>]*>([\s\S]*?)<\/id>/i);
+    let entryTag = '';
+    if (linkMatch) {
+      try {
+        entryTag = decodeURIComponent(linkMatch[2]).trim();
+      } catch {
+        entryTag = linkMatch[2].trim();
+      }
+    } else if (idMatch) {
+      const idStr = idMatch[1].trim();
+      const parts = idStr.split('/');
+      entryTag = parts[parts.length - 1] || '';
+    }
+    if (entryTag !== want) continue;
+
+    const titleMatch = block.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const updatedMatch = block.match(/<updated[^>]*>([\s\S]*?)<\/updated>/i);
+    const contentMatch = block.match(/<content\b[^>]*>([\s\S]*?)<\/content>/i);
+
+    const name = titleMatch ? decodeXmlEntities(titleMatch[1]).trim() : want;
+    const publishedAt = updatedMatch ? updatedMatch[1].trim() : '';
+    const bodyRaw = contentMatch ? atomHtmlToText(contentMatch[1]) : '';
+    const body = bodyRaw.length > 4000 ? `${bodyRaw.slice(0, 4000)}…` : bodyRaw;
+    return { name: name || want, publishedAt, body };
+  }
+  return null;
+}
+
+function resolveBaseUrlFromRedirect(locationUrl, fallbackBase = UPDATE_REPO_URL) {
+  try {
+    const u = new URL(locationUrl, `${fallbackBase}/`);
+    const idx = u.pathname.indexOf('/releases/tag/');
+    if (idx > 0) return `${u.origin}${u.pathname.slice(0, idx)}`;
+    return u.origin === 'https://github.com' ? UPDATE_REPO_URL : u.origin;
+  } catch {
+    return fallbackBase;
+  }
+}
+
+function buildDeterministicRelease(
+  tagName,
+  version,
+  { baseUrl = UPDATE_REPO_URL, name = '', body = '', publishedAt = '' } = {}
+) {
+  const cleanBase = String(baseUrl || UPDATE_REPO_URL).replace(/\/+$/, '');
+  const encTag = encodeURIComponent(tagName);
+  const trimmedBody = String(body || '').trim();
+  return {
+    tagName,
+    version,
+    name: String(name || tagName).trim(),
+    body: trimmedBody.length > 4000 ? `${trimmedBody.slice(0, 4000)}…` : trimmedBody,
+    htmlUrl: `${cleanBase}/releases/tag/${encTag}`,
+    publishedAt: String(publishedAt || ''),
+    assetUrl: `${cleanBase}/releases/download/${encTag}/${UPDATE_BUNDLE_ASSET}`,
+    assetSha256Url: `${cleanBase}/releases/download/${encTag}/${UPDATE_BUNDLE_SHA256_ASSET}`,
+    assetSize: 0,
+    tarballUrl: `${cleanBase}/archive/refs/tags/${encTag}.tar.gz`
+  };
+}
+
 function parseReleaseJson(raw, { allowLoopback = false } = {}) {
   if (!raw || typeof raw !== 'object') return null;
   const tagName = String(raw.tag_name || '').trim();
@@ -802,13 +919,18 @@ export function createPluginUpdater({
   installRoot = '',
   runningVersion = ENGINE_VERSION,
   releaseApiUrl = '',
+  releaseWebUrl = '',
+  releaseAtomUrl = '',
   fetchImpl = null
 } = {}) {
   const resolvedDataDir = dataDir && String(dataDir).trim() ? path.resolve(String(dataDir).trim()) : resolveDefaultDataDir();
   const statePath = path.join(resolvedDataDir, UPDATE_STATE_FILENAME);
   const envTestUrl = resolveTestApiUrlFromEnv();
+  const explicitApiMode = Boolean(releaseApiUrl || envTestUrl);
   const apiUrl = releaseApiUrl || envTestUrl || UPDATE_API_URL;
-  const allowLoopback = Boolean(releaseApiUrl || envTestUrl);
+  const webLatestUrl = releaseWebUrl || UPDATE_WEB_LATEST_URL;
+  const atomFeedUrl = releaseAtomUrl || (releaseWebUrl ? '' : UPDATE_ATOM_URL);
+  const allowLoopback = Boolean(releaseApiUrl || releaseWebUrl || releaseAtomUrl || envTestUrl);
   const doFetch = fetchImpl || globalThis.fetch;
 
   let applyInFlight = false;
@@ -827,30 +949,108 @@ export function createPluginUpdater({
     return buildStatusPayload(target, state);
   }
 
-  async function checkForUpdate({ force = false, auto = false } = {}) {
-    const state = loadState(statePath);
-    const target = inspectInstallTarget({ installRoot, runningVersion, state });
-
-    if (auto && !state.autoCheck) {
-      return buildStatusPayload(target, state, { skipped: 'disabled' });
+  async function checkViaWebRedirect({ state, target, auto }) {
+    if (!isTrustedDownloadUrl(webLatestUrl, { allowLoopback })) {
+      return { ok: false, networkError: true, error: 'Untrusted update web URL.' };
     }
+    try {
+      const res = await doFetch(webLatestUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        headers: {
+          'User-Agent': `${UPDATE_REPO_NAME}/${runningVersion}`,
+          Accept: 'text/html,application/xhtml+xml'
+        },
+        signal: AbortSignal.timeout(auto ? 4000 : 10000)
+      });
 
-    const now = Date.now();
-    if (
-      !force &&
-      state.lastCheckedAt > 0 &&
-      now - state.lastCheckedAt < AUTO_CHECK_INTERVAL_MS &&
-      (state.latest || state.noRelease)
-    ) {
-      return buildStatusPayload(target, state, { fromCache: true });
-    }
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location') || '';
+        const parsedLoc = parseWebRedirectLocation(location);
+        if (!parsedLoc) {
+          // Redirected to /releases (no published release yet)
+          if (/\/releases\/?(?:[?#].*)?$/.test(location)) {
+            state.lastCheckedAt = Date.now();
+            state.noRelease = true;
+            state.latest = null;
+            state.etag = '';
+            saveState(statePath, state);
+            return { ok: true, payload: buildStatusPayload(target, state, { noRelease: true, hasUpdate: false, source: 'web' }) };
+          }
+          return { ok: false, networkError: true, error: `Unexpected release redirect target: ${location || 'empty'}` };
+        }
 
-    if (!isTrustedDownloadUrl(apiUrl, { allowLoopback })) {
-      return buildStatusPayload(target, state, {
+        const baseUrl = resolveBaseUrlFromRedirect(location, UPDATE_REPO_URL);
+        let meta = null;
+        if (state.latest && state.latest.tagName === parsedLoc.tagName && state.latest.body) {
+          meta = {
+            name: state.latest.name,
+            publishedAt: state.latest.publishedAt,
+            body: state.latest.body
+          };
+        } else if (atomFeedUrl && isTrustedDownloadUrl(atomFeedUrl, { allowLoopback })) {
+          try {
+            const atomRes = await doFetch(atomFeedUrl, {
+              method: 'GET',
+              headers: {
+                'User-Agent': `${UPDATE_REPO_NAME}/${runningVersion}`,
+                Accept: 'application/atom+xml,application/xml,text/xml'
+              },
+              signal: AbortSignal.timeout(auto ? 3000 : 5000)
+            });
+            if (atomRes.ok) {
+              const xml = await atomRes.text();
+              meta = parseReleaseAtomEntry(xml, parsedLoc.tagName);
+            }
+          } catch {
+            // Atom metadata enrichment is strictly best-effort.
+          }
+        }
+
+        const latest = buildDeterministicRelease(parsedLoc.tagName, parsedLoc.version, {
+          baseUrl,
+          name: meta?.name || parsedLoc.tagName,
+          publishedAt: meta?.publishedAt || '',
+          body: meta?.body || ''
+        });
+        state.lastCheckedAt = Date.now();
+        state.noRelease = false;
+        state.latest = latest;
+        saveState(statePath, state);
+        return { ok: true, payload: buildStatusPayload(target, state, { source: 'web' }) };
+      }
+
+      if (res.status === 200 || res.status === 404) {
+        state.lastCheckedAt = Date.now();
+        state.noRelease = true;
+        state.latest = null;
+        state.etag = '';
+        saveState(statePath, state);
+        return { ok: true, payload: buildStatusPayload(target, state, { noRelease: true, hasUpdate: false, source: 'web' }) };
+      }
+
+      return { ok: false, networkError: true, error: `Update check failed (HTTP ${res.status}).` };
+    } catch (err) {
+      return {
         ok: false,
         networkError: true,
-        error: 'Untrusted update API URL.'
-      });
+        error: err?.name === 'TimeoutError'
+          ? 'Update check timed out. Check your network or proxy settings.'
+          : err?.message || 'Unable to reach GitHub Releases.'
+      };
+    }
+  }
+
+  async function checkViaApi({ state, target, force, auto }) {
+    if (!isTrustedDownloadUrl(apiUrl, { allowLoopback })) {
+      return {
+        ok: false,
+        payload: buildStatusPayload(target, state, {
+          ok: false,
+          networkError: true,
+          error: 'Untrusted update API URL.'
+        })
+      };
     }
 
     const headers = {
@@ -872,7 +1072,7 @@ export function createPluginUpdater({
       if (res.status === 304) {
         state.lastCheckedAt = Date.now();
         saveState(statePath, state);
-        return buildStatusPayload(target, state, { notModified: true });
+        return { ok: true, payload: buildStatusPayload(target, state, { notModified: true, source: 'api' }) };
       }
 
       if (res.status === 404) {
@@ -881,33 +1081,43 @@ export function createPluginUpdater({
         state.latest = null;
         state.etag = res.headers.get('etag') || '';
         saveState(statePath, state);
-        return buildStatusPayload(target, state, { noRelease: true, hasUpdate: false });
+        return { ok: true, payload: buildStatusPayload(target, state, { noRelease: true, hasUpdate: false, source: 'api' }) };
       }
 
       if (res.status === 403 || res.status === 429) {
-        return buildStatusPayload(target, state, {
+        return {
           ok: false,
           rateLimited: true,
-          networkError: true,
-          error: 'GitHub API rate limit reached. Try again later or open the Releases page directly.'
-        });
+          payload: buildStatusPayload(target, state, {
+            ok: false,
+            rateLimited: true,
+            networkError: true,
+            error: 'GitHub API rate limit reached. Try again later or open the Releases page directly.'
+          })
+        };
       }
 
       if (!res.ok) {
-        return buildStatusPayload(target, state, {
+        return {
           ok: false,
-          networkError: true,
-          error: `Update check failed (HTTP ${res.status}).`
-        });
+          payload: buildStatusPayload(target, state, {
+            ok: false,
+            networkError: true,
+            error: `Update check failed (HTTP ${res.status}).`
+          })
+        };
       }
 
       const json = await res.json();
       const parsed = parseReleaseJson(json, { allowLoopback });
       if (!parsed) {
-        return buildStatusPayload(target, state, {
+        return {
           ok: false,
-          error: 'Latest GitHub Release does not contain a valid semantic version tag.'
-        });
+          payload: buildStatusPayload(target, state, {
+            ok: false,
+            error: 'Latest GitHub Release does not contain a valid semantic version tag.'
+          })
+        };
       }
 
       state.lastCheckedAt = Date.now();
@@ -915,16 +1125,61 @@ export function createPluginUpdater({
       state.latest = parsed;
       state.etag = res.headers.get('etag') || '';
       saveState(statePath, state);
-      return buildStatusPayload(target, state);
+      return { ok: true, payload: buildStatusPayload(target, state, { source: 'api' }) };
     } catch (err) {
+      return {
+        ok: false,
+        payload: buildStatusPayload(target, state, {
+          ok: false,
+          networkError: true,
+          error: err?.name === 'TimeoutError'
+            ? 'Update check timed out. Check your network or proxy settings.'
+            : err?.message || 'Unable to reach GitHub Releases.'
+        })
+      };
+    }
+  }
+
+  async function checkForUpdate({ force = false, auto = false } = {}) {
+    const state = loadState(statePath);
+    const target = inspectInstallTarget({ installRoot, runningVersion, state });
+
+    if (auto && !state.autoCheck) {
+      return buildStatusPayload(target, state, { skipped: 'disabled' });
+    }
+
+    const now = Date.now();
+    if (
+      !force &&
+      state.lastCheckedAt > 0 &&
+      now - state.lastCheckedAt < AUTO_CHECK_INTERVAL_MS &&
+      (state.latest || state.noRelease)
+    ) {
+      return buildStatusPayload(target, state, { fromCache: true });
+    }
+
+    // Production default: rate-limit-free GitHub web redirect + best-effort Atom feed,
+    // falling back to REST API only if the web redirect fails.
+    if (!explicitApiMode) {
+      const webRes = await checkViaWebRedirect({ state, target, auto });
+      if (webRes.ok) return webRes.payload;
+      const apiRes = await checkViaApi({ state, target, force, auto });
+      if (apiRes.ok) return apiRes.payload;
       return buildStatusPayload(target, state, {
         ok: false,
         networkError: true,
-        error: err?.name === 'TimeoutError'
-          ? 'Update check timed out. Check your network or proxy settings.'
-          : err?.message || 'Unable to reach GitHub Releases.'
+        error: webRes.error || apiRes.payload?.error || 'Unable to reach GitHub Releases.'
       });
     }
+
+    // Explicit API test mode: hit configured apiUrl first, and if rate-limited with a web URL, fall back to web redirect.
+    const apiRes = await checkViaApi({ state, target, force, auto });
+    if (apiRes.ok) return apiRes.payload;
+    if (apiRes.rateLimited && releaseWebUrl) {
+      const webRes = await checkViaWebRedirect({ state, target, auto });
+      if (webRes.ok) return webRes.payload;
+    }
+    return apiRes.payload;
   }
 
   async function downloadTrustedBuffer(url, maxBytes = MAX_DOWNLOAD_BYTES) {
@@ -944,7 +1199,9 @@ export function createPluginUpdater({
       throw new Error(`Refusing redirect to untrusted host: ${res.url}`);
     }
     if (!res.ok) {
-      throw new Error(`Download failed (HTTP ${res.status})`);
+      const err = new Error(`Download failed (HTTP ${res.status})`);
+      err.status = res.status;
+      throw err;
     }
     return readResponseWithLimit(res, maxBytes);
   }
@@ -1011,19 +1268,29 @@ export function createPluginUpdater({
       let extracted = null;
       let formatUsed = '';
       if (latest.assetUrl) {
-        let expectedBundleSha256 = '';
-        if (latest.assetSha256Url) {
-          const shaBuf = await downloadTrustedBuffer(latest.assetSha256Url, 16 * 1024);
-          const match = shaBuf.toString('utf8').match(/\b([a-fA-F0-9]{64})\b/);
-          if (!match) throw new Error('Invalid SHA-256 sidecar file in release.');
-          expectedBundleSha256 = match[1].toLowerCase();
+        try {
+          let expectedBundleSha256 = '';
+          if (latest.assetSha256Url) {
+            const shaBuf = await downloadTrustedBuffer(latest.assetSha256Url, 16 * 1024);
+            const match = shaBuf.toString('utf8').match(/\b([a-fA-F0-9]{64})\b/);
+            if (!match) throw new Error('Invalid SHA-256 sidecar file in release.');
+            expectedBundleSha256 = match[1].toLowerCase();
+          }
+          const gzBuf = await downloadTrustedBuffer(latest.assetUrl, MAX_DOWNLOAD_BYTES);
+          extracted = extractBundleFiles(gzBuf, {
+            expectedVersion: latest.version,
+            expectedBundleSha256
+          });
+          formatUsed = 'bundle';
+        } catch (bundleErr) {
+          if (bundleErr?.status === 404 && latest.tarballUrl) {
+            const gzBuf = await downloadTrustedBuffer(latest.tarballUrl, MAX_DOWNLOAD_BYTES);
+            extracted = extractTarGzFiles(gzBuf, { expectedVersion: latest.version });
+            formatUsed = 'tarball';
+          } else {
+            throw bundleErr;
+          }
         }
-        const gzBuf = await downloadTrustedBuffer(latest.assetUrl, MAX_DOWNLOAD_BYTES);
-        extracted = extractBundleFiles(gzBuf, {
-          expectedVersion: latest.version,
-          expectedBundleSha256
-        });
-        formatUsed = 'bundle';
       } else if (latest.tarballUrl) {
         const gzBuf = await downloadTrustedBuffer(latest.tarballUrl, MAX_DOWNLOAD_BYTES);
         extracted = extractTarGzFiles(gzBuf, { expectedVersion: latest.version });

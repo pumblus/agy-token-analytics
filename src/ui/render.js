@@ -848,9 +848,11 @@ export function renderDrawer(panel, vm = getViewModel()) {
       ? `<div class="ta-update-alert ta-update-alert--err"><strong>${en ? 'Update check / install error' : '检查或更新失败'}</strong><p>${esc(u.error)}</p>` +
         `<p style="margin-top:4px;opacity:0.85">${
           en
-            ? 'If you are behind a proxy (HTTP_PROXY only), try downloading manually from GitHub Releases.'
-            : '若处于无 TUN 代理或内网环境，可复制下方链接在浏览器打开 GitHub Releases 手动更新。'
-        }</p></div>`
+            ? 'If you are behind a proxy (HTTP_PROXY only), copy the link below and download manually from GitHub Releases:'
+            : '若处于无 TUN 代理或内网环境，可复制下方链接在浏览器打开 GitHub Releases 手动更新：'
+        }</p>` +
+        `<div class="ta-update-path-row" style="margin-top:6px"><code class="mono ta-update-code">${esc(releaseUrl)}</code><button type="button" class="ta-icon-btn" style="height:24px;padding:0 7px;font-size:10.5px" data-copy-text="${esc(releaseUrl)}" data-copy-msg="${en ? 'Release URL copied' : '已复制 Release 链接'}">${ICONS.copy}</button></div>` +
+        `</div>`
       : '';
 
     const notesHtml = latest
