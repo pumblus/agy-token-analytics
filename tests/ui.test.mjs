@@ -55,7 +55,7 @@ test('dashboard UI renders cleanly across wide light, wide dark, and narrow aux_
         JSON.stringify({
           tag_name: 'v9.9.9',
           name: 'v9.9.9 Release',
-          body: 'Test release notes for UI drawer',
+          body: '### 新增\n- 卡片顶部新增环比变化提示。\n\n### 修复\n- 修复英文界面时间显示问题。',
           html_url: 'https://github.com/pumblus/agy-token-analytics/releases/tag/v9.9.9',
           assets: []
         })
@@ -65,7 +65,7 @@ test('dashboard UI renders cleanly across wide light, wide dark, and narrow aux_
   });
   t.after(() => new Promise((r) => mockRelSrv.close(() => r())));
 
-  const srv = await startServe([`--data-dir=${tmp}`], {
+  const srv = await startServe([`--data-dir=${tmp}`, `--plugin-root=${ROOT}`], {
     TA_UPDATE_TEST_API_URL: `http://127.0.0.1:${mockRelSrv.address().port}/latest`
   });
   t.after(() => srv.close());
@@ -144,6 +144,9 @@ test('dashboard UI renders cleanly across wide light, wide dark, and narrow aux_
   const drawerText = await page.locator('.ta-drawer').textContent();
   assert.match(drawerText, /v9\.9\.9/);
   assert.match(drawerText, /agy-token-analytics/);
+  assert.match(drawerText, /Checked:\s*Today\s+\d{2}:\d{2}/, 'English update drawer must display English timestamp');
+  assert.equal(await page.locator('.ta-rn-head').count(), 2, 'Release notes must render grouped headings');
+  assert.equal(await page.locator('.ta-rn-list li').count(), 2, 'Release notes must render bullet items');
   await page.click('#ta-update-autocheck-cb');
   await page.waitForTimeout(150);
   assert.equal(await page.locator('#ta-update-autocheck-cb').isChecked(), false);

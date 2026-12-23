@@ -15,6 +15,7 @@ import {
   getViewModel,
   invalidateViewModel,
   isEn,
+  saveUiPrefs,
   syncPricingEntries,
   uiState
 } from './state.js';
@@ -139,7 +140,7 @@ async function handleExport(kind) {
     triggerDownload('token-analytics-sessions.csv', rows.join('\n'), 'text/csv;charset=utf-8');
     showToast(en ? 'Downloaded CSV' : '已下载 CSV 文件');
   } else if (kind === 'json') {
-    const body = JSON.stringify({ kpi: vm.kpi, models: vm.models, scenarios: vm.scenarios, sessions: vm.sessions.slice(0, 200).map(({ _searchHay, ...rest }) => rest) }, null, 2);
+    const body = JSON.stringify({ kpi: vm.kpi, models: vm.models, scenarios: vm.scenarios, sessions: vm.sessions.map(({ _searchHay, ...rest }) => rest) }, null, 2);
     triggerDownload('token-analytics.json', body, 'application/json;charset=utf-8');
     showToast(en ? 'Downloaded JSON' : '已下载 JSON 文件');
   }
@@ -153,7 +154,7 @@ async function fetchData(force = false) {
   renderAll();
   try {
     let rawPayload;
-    const ifNone = !force && dataState.rev && lastFetchedChannel === uiState.channel ? dataState.rev : '';
+    const ifNone = force !== 'hard' && dataState.rev && lastFetchedChannel === uiState.channel ? dataState.rev : '';
     if (isStandaloneBrowser) {
       const qs = new URLSearchParams({
         days: '365',
@@ -492,12 +493,16 @@ function bindEvents() {
       return;
     }
 
-    if (t.closest('#ta-clear-all')) {
+    if (t.closest('#ta-clear-all') || t.closest('#ta-empty-clear-btn')) {
       uiState.scope = 'all';
       uiState.selectedDates.clear();
+      uiState.lastClickedDate = null;
       uiState.selectedProject = 'ALL';
       uiState.selectedModel = null;
       uiState.selectedScenario = null;
+      uiState.search = '';
+      uiState.onlyLowCache = false;
+      uiState.sessionLimit = 100;
       return renderAll();
     }
 
@@ -546,6 +551,7 @@ function bindEvents() {
     if (langBtn) {
       uiState.lang = langBtn.getAttribute('data-lang') === 'en' ? 'en' : 'zh';
       uiState.userOverrodeLang = true;
+      saveUiPrefs();
       document.documentElement.lang = uiState.lang === 'en' ? 'en' : 'zh-CN';
       panel.dataset.skeletonReady = '0';
       return renderAll();
@@ -554,12 +560,14 @@ function bindEvents() {
     const scopeBtn = t.closest('[data-scope]');
     if (scopeBtn) {
       uiState.scope = scopeBtn.getAttribute('data-scope') || 'all';
+      uiState.sessionLimit = 100;
       return renderAll();
     }
 
     const metricBtn = t.closest('[data-metric]');
     if (metricBtn) {
       uiState.metric = metricBtn.getAttribute('data-metric') || 'weighted';
+      saveUiPrefs();
       return renderAll();
     }
 
@@ -567,12 +575,16 @@ function bindEvents() {
     if (rangeBtn) {
       uiState.rangeDays = Number(rangeBtn.getAttribute('data-range') || 30);
       uiState.selectedDates.clear();
+      uiState.lastClickedDate = null;
+      uiState.sessionLimit = 100;
+      saveUiPrefs();
       return renderAll();
     }
 
     const dmodeBtn = t.closest('[data-dmode]');
     if (dmodeBtn) {
       uiState.dailyMode = dmodeBtn.getAttribute('data-dmode') || 'trend';
+      saveUiPrefs();
       return renderAll();
     }
 
@@ -588,6 +600,11 @@ function bindEvents() {
       return renderAll();
     }
 
+    if (t.closest('[data-more-sessions]')) {
+      uiState.sessionLimit = (uiState.sessionLimit || 100) + 100;
+      return renderExplorer(panel);
+    }
+
     const emodeBtn = t.closest('[data-emode]');
     if (emodeBtn) {
       uiState.explorerMode = emodeBtn.getAttribute('data-emode') || 'sessions';
@@ -599,8 +616,25 @@ function bindEvents() {
       hideTooltip();
       const dt = dateEl.getAttribute('data-hm-date') || dateEl.getAttribute('data-bar-date');
       if (dt) {
-        if (uiState.selectedDates.has(dt)) uiState.selectedDates.delete(dt);
-        else uiState.selectedDates.add(dt);
+        if (e.shiftKey && uiState.lastClickedDate && /^\d{4}-\d{2}-\d{2}$/.test(uiState.lastClickedDate)) {
+          const a = uiState.lastClickedDate < dt ? uiState.lastClickedDate : dt;
+          const b = uiState.lastClickedDate < dt ? dt : uiState.lastClickedDate;
+          const cur = new Date(`${a}T00:00:00`);
+          const end = new Date(`${b}T00:00:00`);
+          let guard = 0;
+          while (cur.getTime() <= end.getTime() && guard < 400) {
+            guard += 1;
+            const ds = `${cur.getFullYear()}-${String(cur.getMonth() + 1).padStart(2, '0')}-${String(cur.getDate()).padStart(2, '0')}`;
+            uiState.selectedDates.add(ds);
+            cur.setDate(cur.getDate() + 1);
+          }
+        } else if (uiState.selectedDates.has(dt)) {
+          uiState.selectedDates.delete(dt);
+        } else {
+          uiState.selectedDates.add(dt);
+        }
+        uiState.lastClickedDate = dt;
+        uiState.sessionLimit = 100;
       }
       return renderAll();
     }
@@ -707,7 +741,7 @@ function applyHostContext(ctx) {
   if (ctx.theme) applyDocumentTheme(ctx.theme);
   if (ctx.styles?.variables) applyHostStyleVariables(ctx.styles.variables);
   if (!uiState.userOverrodeLang && typeof ctx.locale === 'string' && ctx.locale.trim()) {
-    const nextLang = /^en\b/i.test(ctx.locale.trim()) ? 'en' : 'zh';
+    const nextLang = /^zh\b/i.test(ctx.locale.trim()) ? 'zh' : 'en';
     if (nextLang !== uiState.lang) {
       uiState.lang = nextLang;
       document.documentElement.lang = nextLang === 'en' ? 'en' : 'zh-CN';

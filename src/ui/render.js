@@ -19,12 +19,52 @@ import {
   SCENARIO_META,
   dataState,
   fmtMetricVal,
+  getHourlyMetricKey,
+  getHourlyMetricVal,
   getMetricVal,
   getViewModel,
   isEn,
   resolveRate,
   uiState
 } from './state.js';
+
+export function renderReleaseNotesHtml(rawBody) {
+  const lines = String(rawBody || '').split(/\r?\n/);
+  const parts = [];
+  let inList = false;
+  const closeList = () => {
+    if (inList) {
+      parts.push('</ul>');
+      inList = false;
+    }
+  };
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+    const hMatch = line.match(/^#{1,4}\s+(.+)$/);
+    if (hMatch) {
+      closeList();
+      parts.push(`<div class="ta-rn-head">${esc(hMatch[1].trim())}</div>`);
+      continue;
+    }
+    const bMatch = line.match(/^[-*]\s+(.+)$/);
+    if (bMatch) {
+      if (!inList) {
+        parts.push('<ul class="ta-rn-list">');
+        inList = true;
+      }
+      parts.push(`<li>${esc(bMatch[1].trim())}</li>`);
+      continue;
+    }
+    closeList();
+    parts.push(`<p class="ta-rn-p">${esc(line)}</p>`);
+  }
+  closeList();
+  return `<div class="ta-update-notes-rich">${parts.join('')}</div>`;
+}
 
 const ICONS = {
   logo: `<svg viewBox="0 0 96 96" fill="none"><rect x="18" y="52" width="13" height="24" rx="4" fill="#6BA4DC"/><rect x="36" y="37" width="13" height="39" rx="4" fill="#4CC990"/><rect x="54" y="25" width="13" height="51" rx="4" fill="#E47D56"/><rect x="72" y="43" width="8" height="33" rx="4" fill="#A78BFA"/><path d="M18 42L36 28L54 18L72 33L80 24" stroke="#FAF9F5" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -116,11 +156,11 @@ export function ensureSkeleton(panel) {
             ${ICONS.update}<span id="ta-update-btn-label" class="tnum">v${esc(ENGINE_VERSION)}</span><span id="ta-update-dot" class="ta-update-dot" hidden></span>
           </button>
           <button type="button" id="ta-pricing-btn" class="ta-icon-btn" title="${en ? 'API pricing rates & overrides' : '查看/自定义 API 单价'}">
-            ${ICONS.dollar}<span>${en ? 'Rates' : '单价'}</span>
+            ${ICONS.dollar}<span class="ta-btn-lbl">${en ? 'Rates' : '单价'}</span>
           </button>
           <div class="ta-export-wrap">
             <button type="button" id="ta-export-btn" class="ta-icon-btn" title="${en ? 'Export filtered view' : '导出当前筛选数据'}">
-              ${ICONS.download}<span>${en ? 'Export' : '导出'}</span>
+              ${ICONS.download}<span class="ta-btn-lbl">${en ? 'Export' : '导出'}</span>
             </button>
             <div id="ta-export-menu" class="ta-menu" hidden>
               <button type="button" class="ta-menu-item" data-export="md"><span>${en ? 'Copy Markdown' : '复制 Markdown'}</span><span class="ta-menu-ext">.md</span></button>
@@ -131,7 +171,7 @@ export function ensureSkeleton(panel) {
           <button type="button" id="ta-refresh-btn" class="ta-icon-btn ta-icon-btn--primary" title="${
             en ? 'Incremental refresh (Shift+Click to rebuild cache)' : '增量刷新（按住 Shift 强制全量重建缓存）'
           }">
-            ${ICONS.refresh}<span>${en ? 'Refresh' : '刷新'}</span>
+            ${ICONS.refresh}<span class="ta-btn-lbl">${en ? 'Refresh' : '刷新'}</span>
           </button>
         </div>
       </header>
@@ -170,7 +210,7 @@ export function ensureSkeleton(panel) {
           <div>
             <h2 class="ta-card-title">${en ? 'Daily Telemetry' : '每日遥测趋势'}</h2>
             <p id="ta-daily-desc" class="ta-card-desc">${
-              en ? 'Click any date to union-filter models, scenarios, and sessions' : '点击任意日期可多选合并联动筛选模型、场景与会话'
+              en ? 'Click dates to filter · Shift+Click to select a continuous span' : '点击日期筛选 · 按住 Shift 点击可连续选中区间'
             }</p>
           </div>
           <div class="ta-seg" id="ta-daily-sw">
@@ -270,13 +310,14 @@ export function ensureSkeleton(panel) {
             </thead>
             <tbody id="ta-sessions-tbody"></tbody>
           </table>
+          <div id="ta-sessions-more"></div>
         </div>
         <div id="ta-projects-wrap" class="ta-proj-grid" hidden></div>
       </section>
     </div>
 
     <div id="ta-drawer-backdrop" class="ta-drawer-backdrop" hidden></div>
-    <aside id="ta-drawer" class="ta-drawer" hidden aria-label="Details"></aside>
+    <aside id="ta-drawer" class="ta-drawer" hidden role="dialog" aria-modal="true" aria-label="Details"></aside>
   `;
 }
 
@@ -421,7 +462,11 @@ function renderKpis(panel, vm) {
       ? `<span class="ta-badge ta-badge--saved tnum" title="${en ? 'Estimated API spend avoided via prompt cache reuse' : '通过 Prompt 缓存命中节省的参考 API 费用'}">${en ? 'Saved ' : '省 '}${esc(savedStr)}</span>`
       : '') +
     `</div></div>` +
-    `<div class="ta-kpi-hero-row"><div class="ta-kpi-val ta-kpi-val--hero tnum">${esc(heroVal)}</div></div>` +
+    `<div class="ta-kpi-hero-row"><div class="ta-kpi-val ta-kpi-val--hero tnum">${esc(heroVal)}</div>` +
+    (kpi.deltaMetricPct !== null && Number.isFinite(kpi.deltaMetricPct)
+      ? `<span class="ta-delta-pill ${kpi.deltaMetricPct > 2 ? 'ta-delta-pill--up' : kpi.deltaMetricPct < -2 ? 'ta-delta-pill--down' : 'ta-delta-pill--flat'} tnum" title="${en ? `vs previous ${kpi.prevWindowDays}d` : `较前 ${kpi.prevWindowDays} 天`}">${kpi.deltaMetricPct >= 0 ? '↑' : '↓'}${Math.abs(kpi.deltaMetricPct).toFixed(Math.abs(kpi.deltaMetricPct) >= 10 ? 0 : 1)}%</span>`
+      : '') +
+    `</div>` +
     `<div class="ta-bar-track">` +
     `<div class="ta-seg-in" style="width:${inP.toFixed(1)}%"></div>` +
     `<div class="ta-seg-cache" style="width:${cP.toFixed(1)}%"></div>` +
@@ -438,7 +483,11 @@ function renderKpis(panel, vm) {
       ? `<button type="button" class="ta-badge ta-badge--warn tnum" data-jump-lowcache="1">${kpi.lowCacheSessionCount} ${en ? 'alerts' : '预警'}</button>`
       : `<span class="ta-badge ta-badge--muted">${en ? 'Healthy' : '健康'}</span>`) +
     `</div>` +
-    `<div class="ta-gauge-row"><div class="ta-kpi-val tnum">${ratePct}</div>${renderCacheGaugeSvg(kpi.cacheRate)}</div>` +
+    `<div class="ta-gauge-row"><div style="display:flex;align-items:baseline;gap:6px;flex-wrap:wrap"><div class="ta-kpi-val tnum">${ratePct}</div>` +
+    (kpi.deltaCachePp !== null && Number.isFinite(kpi.deltaCachePp)
+      ? `<span class="ta-delta-pill ${kpi.deltaCachePp >= 0.5 ? 'ta-delta-pill--good' : kpi.deltaCachePp <= -0.5 ? 'ta-delta-pill--warn' : 'ta-delta-pill--flat'} tnum" title="${en ? `vs previous ${kpi.prevWindowDays}d` : `较前 ${kpi.prevWindowDays} 天`}">${kpi.deltaCachePp >= 0 ? '+' : ''}${kpi.deltaCachePp.toFixed(1)}pp</span>`
+      : '') +
+    `</div>${renderCacheGaugeSvg(kpi.cacheRate)}</div>` +
     `<div class="ta-kpi-foot tnum"><span>${en ? `Think ${formatCompactTokens(kpi.thinkTok)} (${thinkPct} out)` : `思考 ${formatCompactTokens(kpi.thinkTok)} (${thinkPct})`}</span><span>${formatCompactTokens(respTok)} ${en ? 'resp' : '正文'}</span></div>` +
     `</div>` +
 
@@ -474,7 +523,18 @@ function renderDaily(panel, vm) {
   }
 
   if (uiState.dailyMode === 'activity') {
-    const peakHour = vm.hourlyBins.reduce((b, x) => (x.weighted > b.weighted ? x : b), vm.hourlyBins[0]);
+    const hKey = getHourlyMetricKey(uiState.metric);
+    const hNote =
+      hKey === 'calls'
+        ? en ? 'calls' : '按调用'
+        : hKey === 'total'
+          ? en ? 'total' : '按总量'
+          : en ? 'equiv.' : '按等效';
+    const peakHour = vm.hourlyBins.reduce(
+      (b, x) => (getHourlyMetricVal(x, uiState.metric) > getHourlyMetricVal(b, uiState.metric) ? x : b),
+      vm.hourlyBins[0]
+    );
+    const peakVal = getHourlyMetricVal(peakHour, uiState.metric);
     body.innerHTML =
       `<div class="ta-activity-split">` +
       `<div class="ta-activity-col">` +
@@ -483,12 +543,12 @@ function renderDaily(panel, vm) {
       renderHeatmapHtml(vm.heatmap, uiState.selectedDates.size > 0) +
       `</div>` +
       `<div class="ta-activity-col">` +
-      `<div class="ta-subhead"><span>${en ? '24h Rhythm' : '24 小时节律'}</span><span class="tnum" style="font-weight:400;color:var(--ta-subtle);">${peakHour && peakHour.weighted > 0 ? `${en ? 'Peak' : '高峰'} ${String(peakHour.hour).padStart(2, '0')}:00` : '--'}</span></div>` +
-      renderHourlySvg(vm.hourlyBins) +
+      `<div class="ta-subhead"><span>${en ? `24h Rhythm (${hNote})` : `24 小时节律（${hNote}）`}</span><span class="tnum" style="font-weight:400;color:var(--ta-subtle);">${peakHour && peakVal > 0 ? `${en ? 'Peak' : '高峰'} ${String(peakHour.hour).padStart(2, '0')}:00` : '--'}</span></div>` +
+      renderHourlySvg(vm.hourlyBins, uiState.metric) +
       `</div></div>`;
     foot.innerHTML =
       `<span class="tnum">${en ? 'Streak:' : '连续活跃：'} <strong style="color:var(--ta-ink)">${vm.heatmap.streak}${en ? 'd' : ' 天'}</strong></span>` +
-      `<span>${en ? 'Click heatmap cells to multi-select dates' : '点击热力格子可多选合并日期筛选'}</span>`;
+      `<span>${en ? 'Click cells to toggle · Shift+Click for range' : '点击格子切换 · 按住 Shift 可连续选区'}</span>`;
   } else if (uiState.dailyMode === 'cache') {
     body.innerHTML = renderCacheTrendSvg(vm.trendDays);
     foot.innerHTML =
@@ -654,14 +714,32 @@ export function renderExplorer(panel, vm = getViewModel()) {
   }
 
   const tbody = panel.querySelector('#ta-sessions-tbody');
+  const moreEl = panel.querySelector('#ta-sessions-more');
   if (tbody) {
     if (!vm || vm.sessions.length === 0) {
+      const hasAnyFilter =
+        Boolean(uiState.search) ||
+        uiState.onlyLowCache ||
+        uiState.scope !== 'all' ||
+        uiState.selectedDates.size > 0 ||
+        uiState.selectedProject !== 'ALL' ||
+        Boolean(uiState.selectedModel) ||
+        Boolean(uiState.selectedScenario);
       tbody.innerHTML = `<tr><td colspan="7" class="ta-empty">${
-        dataState.loading ? (en ? 'Scanning local SQLite databases…' : '正在扫描本地会话库…') : en ? 'No matching sessions' : '当前筛选下没有匹配的会话'
+        dataState.loading
+          ? en ? 'Scanning local SQLite databases…' : '正在扫描本地会话库…'
+          : `${en ? 'No matching sessions' : '当前筛选下没有匹配的会话'}${
+              hasAnyFilter
+                ? ` <button type="button" class="ta-empty-clear" id="ta-empty-clear-btn">${en ? 'Clear filters' : '清除筛选'}</button>`
+                : ''
+            }`
       }</td></tr>`;
+      if (moreEl) moreEl.innerHTML = '';
     } else {
+      const limit = Math.max(100, uiState.sessionLimit || 100);
+      const visibleSessions = vm.sessions.slice(0, limit);
       const rows = [];
-      for (const s of vm.sessions.slice(0, 100)) {
+      for (const s of visibleSessions) {
         const hasKids = s.children.length > 0;
         const isExp = uiState.expandedIds.has(s.id);
         const tot = Math.max(1, s.total);
@@ -718,6 +796,19 @@ export function renderExplorer(panel, vm = getViewModel()) {
         }
       }
       tbody.innerHTML = rows.join('');
+      if (moreEl) {
+        const remaining = vm.sessions.length - visibleSessions.length;
+        moreEl.innerHTML =
+          remaining > 0
+            ? `<button type="button" class="ta-more-btn" data-more-sessions="1">${
+                en
+                  ? `Showing ${visibleSessions.length} of ${vm.sessions.length} sessions · Show more (+${Math.min(100, remaining)}) ▾`
+                  : `已显示 ${visibleSessions.length} / 共 ${vm.sessions.length} 条会话 · 加载更多 (+${Math.min(100, remaining)}) ▾`
+              }</button>`
+            : vm.sessions.length > 100
+              ? `<div class="ta-sessions-count tnum">${en ? `All ${vm.sessions.length} sessions shown` : `已显示全部 ${vm.sessions.length} 条会话`}</div>`
+              : '';
+      }
     }
   }
 
@@ -793,7 +884,7 @@ export function renderDrawer(panel, vm = getViewModel()) {
     const autoCheck = info ? info.autoCheck !== false : true;
     const releaseUrl = latest?.htmlUrl || info?.releasesUrl || 'https://github.com/pumblus/agy-token-analytics/releases';
     const lastCheckedText = info?.lastCheckedAt
-      ? formatLastActive(Math.floor(info.lastCheckedAt / 1000), en)
+      ? formatLastActive(Math.floor(info.lastCheckedAt / 1000), uiState.lang)
       : en
         ? 'Never'
         : '尚未检查';
@@ -860,7 +951,7 @@ export function renderDrawer(panel, vm = getViewModel()) {
         `<div class="ta-update-box-head"><span class="ta-drawer-section-title" style="margin:0">${esc(latest.name || `v${latestVer}`)}</span>` +
         `<button type="button" class="ta-icon-btn" style="height:22px;padding:0 7px;font-size:10.5px" data-copy-text="${esc(releaseUrl)}" data-copy-msg="${en ? 'Release URL copied' : '已复制 Release 链接'}">${ICONS.copy}<span>${en ? 'Copy URL' : '复制链接'}</span></button></div>` +
         (latest.body
-          ? `<pre class="ta-update-notes">${esc(latest.body)}</pre>`
+          ? renderReleaseNotesHtml(latest.body)
           : `<p class="ta-card-desc" style="margin:6px 0 0">${en ? 'No release notes provided.' : '该版本未填写更新说明。'}</p>`) +
         `</div>`
       : info?.noRelease
@@ -970,6 +1061,14 @@ export function renderDrawer(panel, vm = getViewModel()) {
       return;
     }
     const rateTxt = s.cacheRate !== null ? `${(s.cacheRate * 100).toFixed(1)}%` : '--';
+    const dSum = Math.max(1, s.inTok + s.cacheRead + s.outTok);
+    const dInP = (s.inTok / dSum) * 100;
+    const dCP = (s.cacheRead / dSum) * 100;
+    const dTP = (s.thinkTok / dSum) * 100;
+    const dOP = Math.max(0, 100 - dInP - dCP - dTP);
+    const avgCost = s.calls > 0 ? s.costUsd / s.calls : 0;
+    const avgTok = s.calls > 0 ? s.total / s.calls : 0;
+    const extraDaily = Math.max(0, s.dailyBreakdown.length - 14);
     backdrop.hidden = false;
     drawer.hidden = false;
     drawer.innerHTML =
@@ -980,11 +1079,19 @@ export function renderDrawer(panel, vm = getViewModel()) {
       `</div>` +
       `<div class="ta-drawer-body">` +
       `<div class="ta-drawer-kpis">` +
-      `<div class="ta-drawer-stat"><div class="ta-drawer-stat-lbl">${en ? 'Est. API Cost' : '参考 API 估价'}</div><div class="ta-drawer-stat-val tnum">${esc(formatUsd(s.costUsd, { mode: 'exact' }))}</div></div>` +
-      `<div class="ta-drawer-stat"><div class="ta-drawer-stat-lbl">${en ? 'Cache Saved' : '缓存节省估价'}</div><div class="ta-drawer-stat-val tnum" style="color:var(--ta-sage)">${esc(formatUsd(s.cacheSavedUsd, { mode: 'exact' }))}</div></div>` +
+      `<div class="ta-drawer-stat"><div class="ta-drawer-stat-lbl">${en ? 'Est. API Cost' : '参考 API 估价'}</div><div class="ta-drawer-stat-val tnum">${esc(formatUsd(s.costUsd, { mode: 'exact' }))}</div><div class="ta-drawer-stat-sub tnum">${en ? `Avg ${formatUsd(avgCost, { mode: 'exact' })} / call` : `平均 ${formatUsd(avgCost, { mode: 'exact' })} / 次`}</div></div>` +
+      `<div class="ta-drawer-stat"><div class="ta-drawer-stat-lbl">${en ? 'Cache Saved' : '缓存节省估价'}</div><div class="ta-drawer-stat-val tnum" style="color:var(--ta-sage)">${esc(formatUsd(s.cacheSavedUsd, { mode: 'exact' }))}</div><div class="ta-drawer-stat-sub tnum">${en ? `Avg ${formatCompactTokens(avgTok)} tok / call` : `平均 ${formatCompactTokens(avgTok)} / 次`}</div></div>` +
       `<div class="ta-drawer-stat"><div class="ta-drawer-stat-lbl">${en ? 'Cache Hit Rate' : '缓存命中率'}</div><div class="ta-drawer-stat-val tnum">${rateTxt}</div></div>` +
       `<div class="ta-drawer-stat"><div class="ta-drawer-stat-lbl">${en ? 'Calls / Equiv.' : '调用 / 等效'}</div><div class="ta-drawer-stat-val tnum">${s.calls} · ${formatCompactTokens(s.weighted)}</div></div>` +
       `</div>` +
+      `<div><div class="ta-drawer-section-title">${en ? 'Token Breakdown' : '消耗构成'}</div>` +
+      `<div class="ta-bar-track"><div class="ta-seg-in" style="width:${dInP.toFixed(1)}%"></div><div class="ta-seg-cache" style="width:${dCP.toFixed(1)}%"></div><div class="ta-seg-think" style="width:${dTP.toFixed(1)}%"></div><div class="ta-seg-out" style="width:${dOP.toFixed(1)}%"></div></div>` +
+      `<div class="ta-legend" style="margin-top:6px;font-size:10.5px">` +
+      `<span class="ta-legend-item"><span class="ta-swatch ta-seg-in"></span>${en ? 'In' : '新入'} ${formatCompactTokens(s.inTok)}</span>` +
+      `<span class="ta-legend-item"><span class="ta-swatch ta-seg-cache"></span>${en ? 'Cache' : '缓读'} ${formatCompactTokens(s.cacheRead)}</span>` +
+      `<span class="ta-legend-item"><span class="ta-swatch ta-seg-think"></span>${en ? 'Think' : '思考'} ${formatCompactTokens(s.thinkTok)}</span>` +
+      `<span class="ta-legend-item"><span class="ta-swatch ta-seg-out"></span>${en ? 'Out' : '输出'} ${formatCompactTokens(Math.max(0, s.outTok - s.thinkTok))}</span>` +
+      `</div></div>` +
       `<div><h4 class="ta-drawer-section-title">${en ? 'By Model' : '模型构成'}</h4>` +
       `<table class="ta-drawer-table"><thead><tr><th>${en ? 'Model' : '模型'}</th><th class="ta-r">${en ? 'Calls' : '次'}</th><th class="ta-r">${en ? 'Equiv.' : '等效'}</th><th class="ta-r">${en ? 'API $' : '估价'}</th></tr></thead><tbody>` +
       s.modelBreakdown
@@ -996,11 +1103,11 @@ export function renderDrawer(panel, vm = getViewModel()) {
       `</tbody></table></div>` +
       (s.children.length > 0
         ? `<div><h4 class="ta-drawer-section-title">${en ? `Subagents & /btw (${s.children.length})` : `子 Agent 与支线 (${s.children.length})`}</h4>` +
-          `<table class="ta-drawer-table"><thead><tr><th>${en ? 'Child' : '轨迹'}</th><th class="ta-r">${en ? 'Calls' : '次'}</th><th class="ta-r">${en ? 'API $' : '估价'}</th></tr></thead><tbody>` +
+          `<table class="ta-drawer-table"><thead><tr><th>${en ? 'Child' : '轨迹'}</th><th class="ta-r">${en ? 'Calls' : '次'}</th><th class="ta-r">${en ? 'Cache' : '缓存'}</th><th class="ta-r">${en ? 'API $' : '估价'}</th></tr></thead><tbody>` +
           s.children
             .map(
               (c) =>
-                `<tr><td><span class="mono" style="color:var(--ta-subtle);font-size:10px">[${esc(c.agentName)}]</span> ${esc(c.title.slice(0, 36))}</td><td class="ta-r tnum">${c.calls}</td><td class="ta-r tnum">${esc(formatUsd(c.costUsd, { mode: 'pill' }))}</td></tr>`
+                `<tr><td><span class="mono" style="color:var(--ta-subtle);font-size:10px">[${esc(c.agentName)}]</span> ${esc(c.title.slice(0, 32))}</td><td class="ta-r tnum">${c.calls}</td><td class="ta-r tnum">${c.cacheRate !== null ? `${Math.round(c.cacheRate * 100)}%` : '--'}</td><td class="ta-r tnum">${esc(formatUsd(c.costUsd, { mode: 'pill' }))}</td></tr>`
             )
             .join('') +
           `</tbody></table></div>`
@@ -1014,7 +1121,9 @@ export function renderDrawer(panel, vm = getViewModel()) {
             `<tr><td class="mono">${esc(d.date)}</td><td class="ta-r tnum">${d.calls}</td><td class="ta-r tnum">${formatCompactTokens(d.total)}</td><td class="ta-r tnum">${esc(formatUsd(d.costUsd, { mode: 'pill' }))}</td></tr>`
         )
         .join('') +
-      `</tbody></table></div>` +
+      `</tbody></table>` +
+      (extraDaily > 0 ? `<div class="ta-drawer-more tnum">${en ? `+${extraDaily} earlier active days` : `另有更早的 ${extraDaily} 天活跃记录`}</div>` : '') +
+      `</div>` +
       `</div>`;
     return;
   }

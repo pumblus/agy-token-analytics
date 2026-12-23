@@ -103,7 +103,7 @@ export function openCacheDb(DatabaseSync, dataDir) {
       db = null;
     }
     db = new DatabaseSync(dbFile);
-    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 3000; PRAGMA temp_store = MEMORY;');
+    db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 3000; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -16000;');
     db.exec(SCHEMA_SQL);
 
     const metaRow = db.prepare('SELECT v FROM cache_meta WHERE k = ?').get('salt');

@@ -14,7 +14,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const IMMUTABLE_IDLE_MS = 3000;
-const RETRY_DELAYS_MS = [30, 80, 160];
+const RETRY_DELAYS_MS = [15, 45, 100];
 
 const syncSleepBuf = new Int32Array(new SharedArrayBuffer(4));
 function sleepSync(ms) {
@@ -55,11 +55,36 @@ export function getFileMtimeSig(filePath) {
   }
 }
 
-export function getDbStatByPath(dbPath) {
+export function getDbStatByPath(dbPath, { hasWalFile } = {}) {
   try {
     const st = fs.statSync(dbPath, { throwIfNoEntry: false });
     if (!st) return null;
-    const wst = fs.statSync(`${dbPath}-wal`, { throwIfNoEntry: false });
+    const wst = hasWalFile === false ? null : fs.statSync(`${dbPath}-wal`, { throwIfNoEntry: false });
+    const hasActiveWal = Boolean(wst && wst.size > 0);
+    const walSig = hasActiveWal ? `${wst.mtimeMs}:${wst.size}` : '0:0';
+    const mtimeMs = hasActiveWal ? Math.max(st.mtimeMs || 0, wst.mtimeMs || 0) : st.mtimeMs || 0;
+    return {
+      dbPath,
+      mtimeMs,
+      hasActiveWal,
+      sig: `${st.mtimeMs}:${st.size}|${walSig}`
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function getDbStatByPathAsync(dbPath, { hasWalFile } = {}) {
+  try {
+    const st = await fs.promises.stat(dbPath);
+    let wst = null;
+    if (hasWalFile !== false) {
+      try {
+        wst = await fs.promises.stat(`${dbPath}-wal`);
+      } catch {
+        wst = null;
+      }
+    }
     const hasActiveWal = Boolean(wst && wst.size > 0);
     const walSig = hasActiveWal ? `${wst.mtimeMs}:${wst.size}` : '0:0';
     const mtimeMs = hasActiveWal ? Math.max(st.mtimeMs || 0, wst.mtimeMs || 0) : st.mtimeMs || 0;

@@ -3,7 +3,7 @@
  */
 
 import { formatCompactTokens, formatUsd } from '../shared/format.mjs';
-import { SCENARIO_META, getMetricVal, isEn, uiState } from './state.js';
+import { SCENARIO_META, getHourlyMetricVal, getMetricVal, isEn, uiState } from './state.js';
 
 export function esc(s) {
   return String(s ?? '')
@@ -228,9 +228,9 @@ export function renderCacheTrendSvg(days) {
 }
 
 /**
- * 24-Hour Circadian Rhythm SVG.
+ * 24-Hour Circadian Rhythm SVG (follows active metric: calls / total / weighted).
  */
-export function renderHourlySvg(hourlyBins) {
+export function renderHourlySvg(hourlyBins, metric = uiState.metric) {
   const W = 288;
   const H = 130;
   const padL = 6;
@@ -239,8 +239,10 @@ export function renderHourlySvg(hourlyBins) {
   const padB = 20;
   const plotW = W - padL - padR;
   const plotH = H - padT - padB;
-  const maxW = Math.max(1, ...hourlyBins.map((b) => b.weighted));
-  const peakHour = hourlyBins.reduce((best, b) => (b.weighted > best.weighted ? b : best), hourlyBins[0]);
+  const vals = hourlyBins.map((b) => getHourlyMetricVal(b, metric));
+  const maxV = Math.max(1, ...vals);
+  const peakIdx = vals.reduce((best, v, i) => (v > vals[best] ? i : best), 0);
+  const peakVal = vals[peakIdx] || 0;
   const slotW = plotW / 24;
   const barW = slotW * 0.68;
 
@@ -248,12 +250,13 @@ export function renderHourlySvg(hourlyBins) {
   const labels = [];
   for (let i = 0; i < 24; i += 1) {
     const b = hourlyBins[i];
+    const v = vals[i];
     const cx = padL + slotW * i + slotW / 2;
-    const h = b.weighted > 0 ? Math.max(3, (b.weighted / maxW) * plotH) : 2;
+    const h = v > 0 ? Math.max(3, (v / maxV) * plotH) : 2;
     const y = padT + plotH - h;
-    const isPeak = peakHour && peakHour.weighted > 0 && b.hour === peakHour.hour;
+    const isPeak = peakVal > 0 && i === peakIdx;
     bars.push(
-      `<rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${b.weighted <= 0 ? 'var(--ta-hm-0)' : isPeak ? 'var(--ta-ember)' : 'var(--ta-cobalt)'}" fill-opacity="${b.weighted <= 0 ? '1' : isPeak ? '1' : '0.68'}" data-tip-hour="${b.hour}" style="cursor:default" />`
+      `<rect x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="2" fill="${v <= 0 ? 'var(--ta-hm-0)' : isPeak ? 'var(--ta-ember)' : 'var(--ta-cobalt)'}" fill-opacity="${v <= 0 ? '1' : isPeak ? '1' : '0.68'}" data-tip-hour="${b.hour}" style="cursor:default" />`
     );
     if (i % 6 === 0 || i === 23) {
       labels.push(

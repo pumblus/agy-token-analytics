@@ -11,7 +11,7 @@
     <a href="#mcp-工具">MCP 工具</a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/version-v0.2.1-cf623c" alt="v0.2.1" />
+    <img src="https://img.shields.io/badge/version-v0.3.0-cf623c" alt="v0.3.0" />
     <img src="https://img.shields.io/badge/node-%3E%3D22.13-1d754e" alt="Node >= 22.13" />
     <img src="https://img.shields.io/badge/runtime%20deps-0-316696" alt="零运行依赖" />
     <img src="https://img.shields.io/badge/network-本地遥测%20·%20可选更新检查-181816" alt="本地遥测与可选更新检查" />

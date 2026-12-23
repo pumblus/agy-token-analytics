@@ -145,6 +145,13 @@ test('standalone dist/ MCP server serves resources, open_usage, usage_report, wi
   const tools = await client.request('tools/list');
   const names = tools.tools.map((x) => x.name).sort();
   assert.deepEqual(names, ['manage_update', 'open_usage', 'query_usage', 'save_pricing', 'usage_report']);
+  const byName = Object.fromEntries(tools.tools.map((x) => [x.name, x]));
+  for (const roName of ['open_usage', 'usage_report', 'query_usage']) {
+    assert.equal(byName[roName].annotations?.readOnlyHint, true, `${roName} must declare readOnlyHint: true`);
+    assert.equal(byName[roName].annotations?.destructiveHint, false, `${roName} must declare destructiveHint: false`);
+  }
+  assert.equal(byName.save_pricing.annotations?.readOnlyHint, false);
+  assert.equal(byName.manage_update.annotations?.readOnlyHint, false);
   for (const n of names) {
     assert.ok(`mcp_agy-token-analytics_ta_${n}`.length <= 64);
   }
@@ -165,6 +172,9 @@ test('standalone dist/ MCP server serves resources, open_usage, usage_report, wi
 
   const qUnchanged = await client.request('tools/call', { name: 'query_usage', arguments: { ifNoneMatchRev: rev } });
   assert.equal(qUnchanged.structuredContent.unchanged, true);
+
+  const qForceUnchanged = await client.request('tools/call', { name: 'query_usage', arguments: { force: true, ifNoneMatchRev: rev } });
+  assert.equal(qForceUnchanged.structuredContent.unchanged, true, 'normal refresh (force: true) must honor ifNoneMatchRev ETag');
 
   const saveRes = await client.request('tools/call', {
     name: 'save_pricing',

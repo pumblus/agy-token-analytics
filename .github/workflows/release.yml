@@ -46,17 +46,52 @@ jobs:
       - name: Pack verified release bundle
         run: npm run pack:release
 
-      - name: Publish GitHub Release assets
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Extract release notes from CHANGELOG.md
+        id: notes
         run: |
           TAG="${GITHUB_REF_NAME}"
           if ! echo "$TAG" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+'; then
             TAG="v$(node -p "require('./package.json').version")"
           fi
+          node -e '
+            const fs = require("fs");
+            const tag = process.argv[1];
+            const out = process.argv[2];
+            if (!fs.existsSync("CHANGELOG.md")) process.exit(0);
+            const lines = fs.readFileSync("CHANGELOG.md", "utf8").split(/\r?\n/);
+            let inSec = false;
+            const buf = [];
+            for (const line of lines) {
+              if (/^##\s+/.test(line)) {
+                if (inSec) break;
+                if (line.trim() === `## ${tag}`) { inSec = true; continue; }
+              } else if (inSec) {
+                buf.push(line);
+              }
+            }
+            const body = buf.join("\n").trim();
+            if (body) fs.writeFileSync(out, body + "\n", "utf8");
+          ' "$TAG" release-notes.md
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [ -s release-notes.md ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.notes.outputs.tag }}"
           ASSETS="release-artifacts/agy-token-analytics-bundle.json.gz release-artifacts/agy-token-analytics-bundle.json.gz.sha256"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $ASSETS --clobber
+            if [ "${{ steps.notes.outputs.has_notes }}" = "true" ]; then
+              gh release edit "$TAG" --notes-file release-notes.md
+            fi
+          elif [ "${{ steps.notes.outputs.has_notes }}" = "true" ]; then
+            gh release create "$TAG" $ASSETS --title "$TAG" --notes-file release-notes.md
           else
             gh release create "$TAG" $ASSETS --title "$TAG" --generate-notes
           fi

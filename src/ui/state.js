@@ -16,24 +16,58 @@ export const SCENARIO_META = {
 
 export const VALID_RANGES = new Set([1, 7, 30, 90, 365]);
 
+const PREFS_STORAGE_KEY = 'agy-ta-prefs-v1';
+
+function loadSavedPrefs() {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(PREFS_STORAGE_KEY) : null;
+    if (!raw) return {};
+    const obj = JSON.parse(raw);
+    return obj && typeof obj === 'object' ? obj : {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveUiPrefs() {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(
+      PREFS_STORAGE_KEY,
+      JSON.stringify({
+        metric: uiState.metric,
+        rangeDays: uiState.rangeDays,
+        dailyMode: uiState.dailyMode,
+        ...(uiState.userOverrodeLang ? { lang: uiState.lang } : {})
+      })
+    );
+  } catch {}
+}
+
+const savedPrefs = loadSavedPrefs();
+const VALID_METRICS = new Set(['weighted', 'cost', 'total', 'billable', 'calls']);
+const VALID_DAILY_MODES = new Set(['trend', 'activity', 'cache']);
+
 export const uiState = {
-  lang: 'zh',
-  userOverrodeLang: false,
+  lang: savedPrefs.lang === 'en' ? 'en' : 'zh',
+  userOverrodeLang: savedPrefs.lang === 'en' || savedPrefs.lang === 'zh',
   themeOverride: null, // standalone browser mode toggle
   channel: 'stable',
   scope: 'all',
-  metric: 'weighted', // weighted | cost | total | billable | calls
-  rangeDays: 30,
-  dailyMode: 'trend', // trend | activity | cache
+  metric: VALID_METRICS.has(savedPrefs.metric) ? savedPrefs.metric : 'weighted', // weighted | cost | total | billable | calls
+  rangeDays: VALID_RANGES.has(savedPrefs.rangeDays) ? savedPrefs.rangeDays : 30,
+  dailyMode: VALID_DAILY_MODES.has(savedPrefs.dailyMode) ? savedPrefs.dailyMode : 'trend', // trend | activity | cache
   modelGroup: 'model', // model | pool
   explorerMode: 'sessions', // sessions | projects
   selectedDates: new Set(),
+  lastClickedDate: null,
   selectedProject: 'ALL',
   selectedModel: null,
   selectedScenario: null,
   search: '',
   sort: 'metric',
   onlyLowCache: false,
+  sessionLimit: 100,
   expandedIds: new Set(),
   showAllModels: false,
   inspectedSessionId: null,
@@ -99,6 +133,29 @@ export function calcDateRangeBounds(rangeDays, nowSec) {
   return {
     minDate: toLocalDateString(Math.floor(start.getTime() / 1000)),
     maxDate: toLocalDateString(Math.floor(end.getTime() / 1000))
+  };
+}
+
+export function getHourlyMetricKey(metric = uiState.metric) {
+  if (metric === 'calls' || metric === 'total') return metric;
+  return 'weighted';
+}
+
+export function getHourlyMetricVal(bin, metric = uiState.metric) {
+  if (!bin) return 0;
+  return bin[getHourlyMetricKey(metric)] || 0;
+}
+
+export function calcPrevDateRangeBounds(rangeDays, nowSec) {
+  if (!rangeDays || rangeDays >= 365) return null;
+  const eff = Math.max(Number(nowSec) || 0, Math.floor(Date.now() / 1000));
+  const end = new Date(eff * 1000);
+  end.setHours(0, 0, 0, 0);
+  const prevEnd = new Date(end.getTime() - rangeDays * 86400000);
+  const prevStart = new Date(prevEnd.getTime() - (rangeDays - 1) * 86400000);
+  return {
+    minDate: toLocalDateString(Math.floor(prevStart.getTime() / 1000)),
+    maxDate: toLocalDateString(Math.floor(prevEnd.getTime() / 1000))
   };
 }
 
@@ -300,6 +357,8 @@ export function getViewModel() {
   };
 
   const kpiTotals = emptyTotals();
+  const prevTotals = emptyTotals();
+  const prevRangeBounds = !hasSelDates ? calcPrevDateRangeBounds(rangeDays, nowSec) : null;
   const activeDates = new Map();
   const kpiRootIds = new Set();
   const kpiSubIds = new Set();
@@ -401,6 +460,9 @@ export function getViewModel() {
     }
 
     if (matches(f, { ignoreDate: true, ignoreRange: true })) {
+      if (prevRangeBounds && f.date >= prevRangeBounds.minDate && f.date <= prevRangeBounds.maxDate) {
+        addTotals(prevTotals, f);
+      }
       let dAcc = dailyMap.get(f.date);
       if (!dAcc) {
         dAcc = { date: f.date, ...emptyTotals(), topProject: '' };
@@ -578,11 +640,25 @@ export function getViewModel() {
     .sort((a, b) => (projScoreByKey.get(b.key) || 0) - (projScoreByKey.get(a.key) || 0));
 
   const allModelNames = [...new Set(facts.map((f) => f.model))].sort();
+  const curCacheRate = calcCacheRate(kpiTotals);
+  const prevCacheRate = prevRangeBounds && prevTotals.calls > 0 ? calcCacheRate(prevTotals) : null;
+  const curMetricTotal = getMetricVal(kpiTotals, metric);
+  const prevMetricTotal = prevRangeBounds && prevTotals.calls > 0 ? getMetricVal(prevTotals, metric) : 0;
+  const deltaMetricPct =
+    prevRangeBounds && prevTotals.calls > 0 && prevMetricTotal > 0
+      ? ((curMetricTotal - prevMetricTotal) / prevMetricTotal) * 100
+      : null;
+  const deltaCachePp =
+    curCacheRate !== null && prevCacheRate !== null ? (curCacheRate - prevCacheRate) * 100 : null;
 
   const vm = {
     kpi: {
       ...kpiTotals,
-      cacheRate: calcCacheRate(kpiTotals),
+      cacheRate: curCacheRate,
+      deltaMetricPct,
+      deltaCachePp,
+      prevWindowDays: prevRangeBounds ? rangeDays : 0,
+      prevCalls: prevTotals.calls,
       activeDays: activeDayList.length,
       windowDays: hasSelDates ? uiState.selectedDates.size : rangeDays >= 365 ? Math.max(1, activeDayList.length) : rangeDays,
       peakDay,

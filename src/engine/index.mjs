@@ -27,6 +27,7 @@ import { aggregateAnalytics } from './aggregate.mjs';
 import {
   ensureSqliteDatabaseSync,
   getDbStatByPath,
+  getDbStatByPathAsync,
   getFileMtimeSig,
   parseIsoSeconds,
   readJsonSafe,
@@ -63,9 +64,26 @@ export {
   extractTarGzFiles
 } from './updater.mjs';
 
-const WORKER_THRESHOLD = 16;
-const RECONCILE_INTERVAL_MS = 30_000;
+const WORKER_THRESHOLD = process.platform === 'win32' ? 48 : 16;
+const MAX_WORKERS = process.platform === 'win32' ? 4 : 6;
+const STAT_CONCURRENCY = process.platform === 'win32' ? 16 : 24;
+const RECONCILE_INTERVAL_MS = 60_000;
 const HOT_INC_WINDOW_MS = 24 * 3600 * 1000;
+
+async function mapWithConcurrency(items, concurrency, fn) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+  const workerCount = Math.min(Math.max(1, concurrency), items.length);
+  const runners = Array.from({ length: workerCount }, async () => {
+    while (true) {
+      const idx = nextIdx++;
+      if (idx >= items.length) break;
+      results[idx] = await fn(items[idx], idx);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
 
 function runWorkerChunk(workerUrl, items) {
   return new Promise((resolve) => {
@@ -85,7 +103,7 @@ function runWorkerChunk(workerUrl, items) {
   });
 }
 
-async function parseBatchWithWorkers(items, maxWorkers = 6) {
+async function parseBatchWithWorkers(items, maxWorkers = MAX_WORKERS) {
   const cpuCount = os.cpus().length || 2;
   const workerCount = Math.min(maxWorkers, Math.max(2, cpuCount - 1), Math.ceil(items.length / 8));
   const chunkSize = Math.ceil(items.length / workerCount);
@@ -213,7 +231,7 @@ export function createTokenAnalyticsEngine({
     for (const dir of desiredDirs) {
       if (watchers.has(dir)) continue;
       try {
-        const w = fs.watch(dir, { persistent: false }, (_ev, filename) => {
+        const w = fs.watch(dir, { persistent: false }, (ev, filename) => {
           const name = filename ? String(filename) : '';
           if (!name) {
             dirNeedsRescan = true;
@@ -226,8 +244,11 @@ export function createTokenAnalyticsEngine({
               summariesDirty = true;
             } else {
               const base = name.endsWith('-wal') ? name.slice(0, -4) : name;
-              dirtyPaths.add(path.join(dir, base));
-              dirNeedsRescan = true;
+              const fullPath = path.join(dir, base);
+              dirtyPaths.add(fullPath);
+              if (ev === 'rename' || !dbEntries.has(fullPath)) {
+                dirNeedsRescan = true;
+              }
             }
           } else if (name.endsWith('.json')) {
             pricingDirty = true;
@@ -376,13 +397,22 @@ export function createTokenAnalyticsEngine({
           : new Map();
         summariesByStore.set(def.store, storeSums);
         if (!exists) continue;
-        let files = [];
+        let entries = [];
         try {
-          files = fs.readdirSync(def.convDir).filter((n) => n.endsWith('.db'));
+          entries = await fs.promises.readdir(def.convDir);
         } catch {}
-        for (const fileName of files) {
+        const dbNames = [];
+        const walNames = new Set();
+        for (const n of entries) {
+          if (n.endsWith('.db-wal')) walNames.add(n);
+          else if (n.endsWith('.db')) dbNames.push(n);
+        }
+        const statResults = await mapWithConcurrency(dbNames, STAT_CONCURRENCY, async (fileName) => {
           const dbPath = path.join(def.convDir, fileName);
-          const sigInfo = getDbStatByPath(dbPath);
+          const sigInfo = await getDbStatByPathAsync(dbPath, { hasWalFile: walNames.has(`${fileName}-wal`) });
+          return { fileName, dbPath, sigInfo };
+        });
+        for (const { fileName, dbPath, sigInfo } of statResults) {
           if (!sigInfo) continue;
           activePaths.add(dbPath);
           storeCounts[def.store] += 1;
@@ -479,12 +509,14 @@ export function createTokenAnalyticsEngine({
     let cacheMisses = toParse.length;
 
     if (toParse.length > 0) {
-      // Split: DBs with hot in-memory incremental anchor parse on main thread (near-instant delta);
-      // remaining cold/fresh DBs fan out to worker_threads when >= WORKER_THRESHOLD.
+      // Split: DBs with hot in-memory incremental anchor OR modified within HOT_INC_WINDOW_MS (24h)
+      // parse on main thread so `incCache` is populated immediately on first scan, making every
+      // subsequent hot refresh a tiny delta query instead of a full DB re-read.
       const incItems = [];
       const batchItems = [];
+      const hotCutoffMs = Date.now() - HOT_INC_WINDOW_MS;
       for (const item of toParse) {
-        if (force !== 'hard' && incCache.has(item.dbPath)) {
+        if (force !== 'hard' && (incCache.has(item.dbPath) || (item.sigInfo.mtimeMs || 0) >= hotCutoffMs)) {
           incItems.push(item);
         } else {
           batchItems.push(item);

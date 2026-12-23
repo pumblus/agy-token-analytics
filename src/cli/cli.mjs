@@ -232,7 +232,7 @@ function startLocalServer(engine, opts, updater) {
           force,
           channel: url.searchParams.get('channel') === 'insiders' ? 'insiders' : opts.channel
         });
-        if (!force && ifNoneMatch && ifNoneMatch === payload.rev) {
+        if (force !== 'hard' && ifNoneMatch && ifNoneMatch === payload.rev) {
           res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
           res.end(
             JSON.stringify({

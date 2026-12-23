@@ -221,6 +221,12 @@ async function main() {
           },
           additionalProperties: false
         },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        },
         _meta: {
           ui: {
             resourceUri: APP_RESOURCE_URI
@@ -290,6 +296,12 @@ async function main() {
             }
           },
           additionalProperties: false
+        },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
         }
       },
       {
@@ -308,6 +320,12 @@ async function main() {
             format: { type: 'string', enum: ['wire', 'full'] }
           },
           additionalProperties: false
+        },
+        annotations: {
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
         },
         _meta: {
           ui: {
@@ -329,6 +347,12 @@ async function main() {
           },
           required: ['overrides'],
           additionalProperties: false
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
         },
         _meta: {
           ui: {
@@ -368,6 +392,12 @@ async function main() {
           },
           required: ['action'],
           additionalProperties: false
+        },
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: true
         },
         _meta: {
           ui: {
@@ -460,7 +490,7 @@ async function main() {
           scope: args.scope,
           dates: args.dates
         });
-        if (!force && args.ifNoneMatchRev && args.ifNoneMatchRev === payload.rev) {
+        if (force !== 'hard' && args.ifNoneMatchRev && args.ifNoneMatchRev === payload.rev) {
           return {
             content: [{ type: 'text', text: `Unchanged (rev ${payload.rev}) in ${payload.elapsedMs}ms.` }],
             structuredContent: {

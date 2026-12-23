@@ -13,6 +13,18 @@ import { normalizeDatesFilter, normalizeScope, toLocalDateString, toLocalHour } 
 import { decompressReqIds } from './parser.mjs';
 import { normalizeProjectInfo } from './sqlite-io.mjs';
 
+const reqIdsMemo = new WeakMap();
+
+function getReqIdsCached(reqIdsZ) {
+  if (!reqIdsZ) return [];
+  let cached = reqIdsMemo.get(reqIdsZ);
+  if (!cached) {
+    cached = decompressReqIds(reqIdsZ);
+    reqIdsMemo.set(reqIdsZ, cached);
+  }
+  return cached;
+}
+
 export function resolveCallScenario(baseScenario, isSubagent, source) {
   if (isSubagent) return 'subagent';
   if (baseScenario === 'planning' || baseScenario === 'memory') return baseScenario;
@@ -190,7 +202,7 @@ export function aggregateAnalytics({
     const compact = meta.compact;
     if (!meta.isSideQuestion) {
       if (seenRequestIds && compact.reqIdsZ) {
-        for (const reqId of decompressReqIds(compact.reqIdsZ)) {
+        for (const reqId of getReqIdsCached(compact.reqIdsZ)) {
           seenRequestIds.add(reqId);
         }
       }

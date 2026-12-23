@@ -1,6 +1,6 @@
 {
   "name": "agy-token-analytics",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "description": "Ultra-fast local offline Token Analytics, prompt cache telemetry, and API cost estimation for Antigravity App and CLI.",
   "type": "module",
   "license": "MIT",
